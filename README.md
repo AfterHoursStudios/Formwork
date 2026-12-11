@@ -4,7 +4,7 @@ A browser-based 3D modeler in the spirit of SketchUp. It's a single static page 
 
 ## Features
 
-- Draw rectangles, circles, polygons and open paths on the ground or on any face
+- Draw rectangles, circles, polygons, arcs and open paths on the ground or on any face
 - Push/Pull faces, including faces of cut, joined or swept solids
 - Cut windows, doors and holes by pushing a shape into a solid
 - Union, Subtract and Intersect

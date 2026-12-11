@@ -554,6 +554,7 @@ const hoverFace=()=>{const h=pickFace(); setHover(h?h.object:null);};
 /* ---------- tools ---------- */
 const I={
  select:'<path d="M6 3l13 8-6 1.6L10 19z"/>',
+ arc:'<path d="M4 18a8 8 0 0 1 16 0"/><circle cx="4" cy="18" r="1.8"/><circle cx="20" cy="18" r="1.8"/>',
  line:'<path d="M5 19L19 5"/><circle cx="5" cy="19" r="1.8"/><circle cx="19" cy="5" r="1.8"/>',
  rect:'<rect x="4" y="6" width="16" height="12"/>',
  circle:'<circle cx="12" cy="12" r="8"/>',
@@ -575,13 +576,14 @@ const I={
 };
 const EYE='<svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
 const EYEOFF='<svg viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 6.1A10 10 0 0 1 12 6c6 0 10 6 10 6a17 17 0 0 1-3 3.6M6.5 7.6A17 17 0 0 0 2 12s4 7 10 7a9.6 9.6 0 0 0 4.5-1.1"/></svg>';
-const TOOLS=[['select','Select','Space'],['line','Line','L'],['rect','Rectangle','R'],['circle','Circle','C'],['push','Push/Pull','P'],['offset','Offset','F'],['follow','Follow Me','W'],['move','Move','M'],['rotate','Rotate','Q'],['chamfer','Chamfer','K'],['thread','Thread','J'],['paint','Paint','B'],['tape','Tape','T'],['erase','Eraser','E'],['orbit','Orbit','O']];
+const TOOLS=[['select','Select','Space'],['line','Line','L'],['arc','Arc','A'],['rect','Rectangle','R'],['circle','Circle','C'],['push','Push/Pull','P'],['offset','Offset','F'],['follow','Follow Me','W'],['move','Move','M'],['rotate','Rotate','Q'],['chamfer','Chamfer','K'],['thread','Thread','J'],['paint','Paint','B'],['tape','Tape','T'],['erase','Eraser','E'],['orbit','Orbit','O']];
 const ACTS=[['undo','Undo','Ctrl+Z'],['redo','Redo','Ctrl+Y'],['group','Group','G'],['del','Delete','Del']];
 $('#tools').innerHTML=TOOLS.map(([id,l,k])=>`<button class="tb" data-t="${id}" aria-pressed="false" title="${l} (${k})"><svg viewBox="0 0 24 24">${I[id]}</svg>${l}</button>`).join('')
  +'<span class="sep"></span>'+ACTS.map(([id,l,k])=>`<button class="tb" data-a="${id}" title="${l} (${k})"><svg viewBox="0 0 24 24">${I[id]}</svg>${l}</button>`).join('');
 const HINTS={
  select:'Click to select · Click a group to select it, double-click to edit inside · Shift-click adds · Drag to orbit',
  line:'Click points on the ground or any face · Click the first point to close a face · Enter, double-click or Finish path keeps an open path',
+ arc:'Click the start, then the end, then move to bend it and click · Type a bulge + Enter · Mix with Line (L) in one shape; click the first point to close a face',
  rect:'Click two corners on the ground or any face, or drag · Type 3, 2 + Enter for an exact size',
  circle:'Click the center on the ground or any face, then the edge · Type a radius + Enter · Type 6s + Enter for 6 sides',
  push:'Click any flat face and move, then click (or drag) · Works on cut and joined solids too · Push a shape drawn on a solid into it to cut a window or hole',
@@ -596,19 +598,19 @@ const HINTS={
  erase:'Click objects to delete them · With a mouse, drag across several',
  orbit:'Drag to orbit · Right-drag or two fingers to pan · Scroll or pinch to zoom'
 };
-const VL={line:'Length',rect:'Dimensions',circle:'Radius',push:'Distance',offset:'Distance',move:'Distance',rotate:'Angle',tape:'Length'};
+const VL={line:'Length',arc:'Bulge',rect:'Dimensions',circle:'Radius',push:'Distance',offset:'Distance',move:'Distance',rotate:'Angle',tape:'Length'};
 let tool='select', T={phase:0}, axisLock='', copyMode=false;
 const opts={paint:'#c9b79c',fside:'out',falign:'above',chk:'ch',chs:0.05,che:'all',chm:'obj',thp:0.1,thd:0.06,thh:'R'};
 
 function setTool(t){
-  cancelTool(); tool=t; lastOp=null; setHover(null);
+  const keep=T.pts&&['line','arc'].includes(tool)&&['line','arc'].includes(t); if(keep){ delete T.ae; clearPreview(); } else cancelTool(); tool=t; lastOp=null; setHover(null);
   document.querySelectorAll('.tb[data-t]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===t));
   hint(HINTS[t]); $('#vcbl').textContent=VL[t]||'Measurements'; vcb.value='';
   const orb=t==='orbit'||t==='select';
   controls.mouseButtons={LEFT:orb?THREE.MOUSE.ROTATE:-1,MIDDLE:THREE.MOUSE.ROTATE,RIGHT:THREE.MOUSE.PAN};
   controls.touches={ONE:orb?THREE.TOUCH.ROTATE:-1,TWO:THREE.TOUCH.DOLLY_PAN};
-  $('#locks').style.display=(t==='line'||t==='move'||t==='rotate')?'flex':'none';
-  $('#cpy').style.display=t==='move'?'':'none'; $('#fin').style.display=t==='line'?'':'none';
+  $('#locks').style.display=(t==='line'||t==='arc'||t==='move'||t==='rotate')?'flex':'none';
+  $('#cpy').style.display=t==='move'?'':'none'; $('#fin').style.display=(t==='line'||t==='arc')?'':'none';
   document.querySelector('#locks [data-l=""]').textContent=t==='rotate'?'Blue (default)':'Free';
   el.style.cursor={select:'default',orbit:'grab',paint:'cell'}[t]||'crosshair';
   if(t!=='tape') showDim(null);
@@ -650,7 +652,7 @@ el.addEventListener('contextmenu',e=>e.preventDefault());
 el.addEventListener('pointerleave',()=>{ if(!T.phase){showSnap(null);setHover(null);} });
 el.addEventListener('dblclick',e=>{
   setRay(e);
-  if(tool==='line') return finishPath();
+  if(tool==='line'||tool==='arc') return finishPath();
   if(tool==='select'){ const h=pickAny(), o=h&&objById(h.object.userData.id); if(o&&o.gid){ openGroup=o.gid; sel=new Set([o.id]); rebuild(false); hint('Editing inside '+grpById(o.gid).name+' · Esc or click outside to close'); } }
 });
 controls.addEventListener('start',()=>{showSnap(null);showTip(null);});
@@ -660,6 +662,7 @@ function onDown(){
   switch(tool){
     case 'rect':case 'circle': T.phase?finishShape():startShape(); break;
     case 'line': lineClick(); break;
+    case 'arc': arcClick(); break;
     case 'push': T.phase?finishPush():startPush(); break;
     case 'offset': T.phase?finishOffset():startOffset(); break;
     case 'move': T.phase?finishMove():startMove(); break;
@@ -682,6 +685,7 @@ function onMove(){
   switch(tool){
     case 'rect':case 'circle': T.phase?updShape():showSnap(pointOnPlane(drawPlane())?.snap); break;
     case 'line': updLine(); break;
+    case 'arc': updArc(); break;
     case 'push': T.phase?updPush():hoverFace(); break;
     case 'offset': T.phase?updOffset():hoverFace(); break;
     case 'move': T.phase?updMove():hoverObj(); break;
@@ -755,7 +759,7 @@ function linePoint(D){
   const r=pointOnPlane(D); if(!r) return null; const p=r.p; let inf=null;
   if(T.pts){
     const first=T.pts[0], last=T.pts.at(-1);
-    if(T.pts.length>=3){ const s=toScreen(first); if(Math.hypot(s.x-mx,s.y-my)<18) return {p:first.clone(),snap:{p:first,k:'Endpoint'},close:true}; }
+    if(T.pts.length>=3||(tool==='arc'&&T.pts.length>=2)){ const s=toScreen(first); if(Math.hypot(s.x-mx,s.y-my)<18) return {p:first.clone(),snap:{p:first,k:'Endpoint'},close:true}; }
     const lk=axisLock&&Math.abs(AX[axisLock].dot(D.n))<0.01?AX[axisLock]:null;
     if(lk){ p.copy(last).addScaledVector(lk,p.clone().sub(last).dot(lk)); inf=lk; }
     else if(!r.snap){ const [da,db]=toPl(D,p).map((v,i)=>v-toPl(D,last)[i]);
@@ -845,6 +849,46 @@ function prismGeomFor(R,s){
   return g;
 }
 function csgWith(a,bGeom,op){ const A=new Brush(worldGeom(a)), B=new Brush(bGeom); A.updateMatrixWorld(); B.updateMatrixWorld(); return evaluator.evaluate(A,B,op).geometry; }
+
+/* arc: start, end, bulge */
+function arcPoints(D,A,B,h){
+  const [ax,ay]=toPl(D,A),[bx,by]=toPl(D,B), cx=(ax+bx)/2, cy=(ay+by)/2, dx=bx-ax, dy=by-ay, c=Math.hypot(dx,dy); if(c<MIN) return [B.clone()];
+  if(Math.abs(h)<1e-6) return [B.clone()];
+  const nx=-dy/c, ny=dx/c, R=(c*c/4+h*h)/(2*Math.abs(h)), sg=Math.sign(h), ox=cx-nx*sg*(R-Math.abs(h)), oy=cy-ny*sg*(R-Math.abs(h));
+  const a0=Math.atan2(ay-oy,ax-ox), a1=Math.atan2(by-oy,bx-ox), am=Math.atan2(cy+ny*h-oy,cx+nx*h-ox);
+  let sweep=a1-a0; const norm=v=>{while(v<=-PI)v+=2*PI;while(v>PI)v-=2*PI;return v;};
+  // choose the direction that passes through the bulge point
+  const mid=norm(am-a0); if(Math.sign(mid)!==Math.sign(norm(sweep))||Math.abs(mid)>Math.abs(norm(sweep))) sweep=norm(sweep)-Math.sign(norm(sweep))*2*PI; else sweep=norm(sweep);
+  const n=Math.max(4,Math.ceil(Math.abs(sweep)/(PI/24))), out=[];
+  for(let i=1;i<=n;i++){ const f=a0+sweep*i/n; out.push(fromPl(D,ox+R*Math.cos(f),oy+R*Math.sin(f))); }
+  out[out.length-1]=B.clone(); return out;
+}
+function arcClick(){
+  const D=T.pts?T.D:drawPlane();
+  if(!T.pts){ const r=pointOnPlane(D); if(!r) return; T={phase:1,pts:[r.p],D}; return updArc(); }
+  if(!T.ae){ const r=linePoint(D); if(!r) return; if(r.p.distanceTo(T.pts.at(-1))<MIN) return; T.ae=r.p.clone(); T.closeArc=!!r.close; T.bulge=0; return updArc(); }
+  updArc(); commitArc();
+}
+function commitArc(){
+  const pts=arcPoints(T.D,T.pts.at(-1),T.ae,T.bulge||0), close=T.closeArc;
+  if(close){ pts.pop(); T.pts.push(...pts); delete T.ae; return closePoly(); }
+  T.pts.push(...pts); delete T.ae; T.bulge=0; updArc();
+}
+function updArc(){
+  const D=T.pts?T.D:drawPlane();
+  if(!T.pts||!T.ae){ const r=T.pts?linePoint(D):pointOnPlane(D); showSnap(r&&r.snap); if(!T.pts||!r) return;
+    clearPreview(); const pts=T.pts.map(p=>lift(D,p)); if(pts.length>1) pLine(pts); pLine([pts.at(-1),lift(D,r.p)],0x1f6bff,true);
+    setV(''); return showTip(r.close?'Close here, then bend':r.snap?r.snap.k:'Click the arc’s end point'); }
+  const A=T.pts.at(-1), B=T.ae, p=planeHit(D.o,D.n); if(!p) return;
+  const [ax,ay]=toPl(D,A),[bx,by]=toPl(D,B),[px,py]=toPl(D,p), c=Math.hypot(bx-ax,by-ay)||1, nx=-(by-ay)/c, ny=(bx-ax)/c;
+  let h=(px-(ax+bx)/2)*nx+(py-(ay+by)/2)*ny, half=false;
+  if(Math.abs(Math.abs(h)-c/2)<c*0.04){ h=Math.sign(h)*c/2; half=true; } else h=gs(h);
+  T.bulge=h; clearPreview();
+  const pts=T.pts.map(q=>lift(D,q)), arc=arcPoints(D,A,B,h).map(q=>lift(D,q));
+  if(pts.length>1) pLine(pts); pLine([pts.at(-1),...arc],0x1f6bff);
+  if(T.pts.length>=2||Math.abs(h)>1e-6) pFace([...pts,...arc],D);
+  setV(fmt(Math.abs(h))); showTip(half?'Half circle':Math.abs(h)<1e-6?'Straight':`Bulge ${fmt(Math.abs(h))}`);
+}
 
 /* push / pull (+ cut into host) */
 function applyPush(st,s){
@@ -1242,7 +1286,8 @@ function finishTape(){ updTape(); T={phase:0}; showSnap(null); showTip(null); }
 /* typed measurements */
 function applyVCB(str){
   str=str.trim();
-  if(tool==='line'&&!str) return finishPath();
+  if((tool==='line'||tool==='arc')&&!str) return finishPath();
+  if(tool==='arc'){ const h=parseLen(str); if(!isFinite(h)) return toast('Type the bulge as a distance'); if(T.ae){ T.bulge=(T.bulge<0?-1:1)*Math.abs(h); return commitArc(); } return toast('Click the start and end of the arc first'); }
   const arr=str.match(/^(?:[x*]\s*(\d+)|(\d+)\s*x)$/i), div=str.match(/^\/\s*(\d+)$/);
   if(tool==='move'&&(arr||div)) return makeArray(+(arr?(arr[1]||arr[2]):div[1]),!!div);
   if(tool==='circle'&&/^\d+\s*s$/i.test(str)){ const n=Math.max(3,Math.min(96,parseInt(str))); if(T.phase){T.seg=n;toast(n+' sides');} else if(lastOp?.k==='circle'){ const o=objById(lastOp.id); if(o){snapshot();o.seg=n;rebuild();} } else { T.seg=n; toast('Next circle: '+n+' sides'); } return; }
@@ -1294,7 +1339,7 @@ addEventListener('keydown',e=>{
   if(mod&&k.toLowerCase()==='g'){e.preventDefault(); e.shiftKey?ungroup():makeGroup(); return;}
   if(mod||e.altKey) return;
   if(k==='Escape'){ if(!T.phase&&openGroup){ openGroup=null; sel.clear(); rebuild(false); hint(HINTS[tool]); return; } return cancelTool(); }
-  if(k==='Enter'&&tool==='line'&&T.pts) return finishPath();
+  if(k==='Enter'&&(tool==='line'||tool==='arc')&&T.pts) return finishPath();
   if(k==='Delete'||k==='Backspace'){e.preventDefault(); return delSel();}
   const al={ArrowUp:'y',ArrowRight:'x',ArrowLeft:'z',ArrowDown:''}[k];
   if(al!==undefined){ e.preventDefault(); setLock(axisLock===al?'':al); return; }
@@ -1305,7 +1350,7 @@ addEventListener('keydown',e=>{
   if(k==='h') return sel.size?setHidden([...sel],true):toast('Select something to hide');
   if(k==='g') return makeGroup();
   if(k==='x') return toggleSection();
-  const tt={' ':'select',l:'line',r:'rect',c:'circle',p:'push',f:'offset',w:'follow',m:'move',q:'rotate',k:'chamfer',j:'thread',b:'paint',t:'tape',e:'erase',o:'orbit'}[k.toLowerCase()];
+  const tt={' ':'select',l:'line',a:'arc',r:'rect',c:'circle',p:'push',f:'offset',w:'follow',m:'move',q:'rotate',k:'chamfer',j:'thread',b:'paint',t:'tape',e:'erase',o:'orbit'}[k.toLowerCase()];
   if(tt){e.preventDefault(); setTool(tt);}
 });
 
@@ -1314,7 +1359,7 @@ const PAL=['#e9e6df','#ffffff','#d9c5a0','#c9b79c','#b5651d','#a0522d','#8d99ae'
 const sw=(cur,ctx)=>`<div class="sw" data-sw="${ctx}">${PAL.map(c=>`<button data-c="${c}" style="background:${c}" aria-label="Color ${c}" aria-pressed="${c===cur}"></button>`).join('')}</div>`;
 const segc=(key,items)=>`<div class="seg">${items.map(([v,l])=>`<button data-opt="${key}" data-v="${v}" aria-pressed="${opts[key]===v}">${l}</button>`).join('')}</div>`;
 const inp=(id,label,value,attr='')=>`<div class="row"><label for="${id}">${label}</label><input id="${id}" ${attr} inputmode="decimal" value="${value}"></div>`;
-const KEYS=[['Space','Select'],['L','Line'],['R','Rectangle'],['C','Circle'],['P','Push/Pull'],['F','Offset'],['W','Follow Me'],['M','Move'],['Q','Rotate'],['K','Chamfer'],['J','Thread'],['B','Paint'],['T','Tape'],['E','Eraser'],['O','Orbit'],['G / Shift+G','Group / ungroup'],['H / Shift+H','Hide / show all'],['X','Section cut'],['Shift+Z','Fit view'],['Ctrl+Z','Undo'],['↑ → ←','Axis lock']];
+const KEYS=[['Space','Select'],['L','Line'],['A','Arc'],['R','Rectangle'],['C','Circle'],['P','Push/Pull'],['F','Offset'],['W','Follow Me'],['M','Move'],['Q','Rotate'],['K','Chamfer'],['J','Thread'],['B','Paint'],['T','Tape'],['E','Eraser'],['O','Orbit'],['G / Shift+G','Group / ungroup'],['H / Shift+H','Hide / show all'],['X','Section cut'],['Shift+Z','Fit view'],['Ctrl+Z','Undo'],['↑ → ←','Axis lock']];
 const eul=o=>new THREE.Euler().setFromQuaternion(Q(o),'YXZ');
 const deg=r=>+((r*180/PI)%360).toFixed(2);
 function val(o,k){

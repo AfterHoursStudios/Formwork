@@ -22,6 +22,7 @@ A browser-based 3D modeler in the spirit of SketchUp. It's a single static page 
 - Typed dimensions in m, cm, mm or ft; snapping and axis locks
 - Area, volume (with litres) and surface area in the info panel, with totals for several objects
 - Import images as scaled tracing underlays, and STL/OBJ models as solids
+- Save the view as a PNG at screen size, 2× or 4×, with dimensions and notes drawn in
 - Undo/redo, autosave in the browser, project import/export, OBJ/STL/glTF export
 
 ## Run locally

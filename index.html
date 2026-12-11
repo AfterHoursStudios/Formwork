@@ -43,6 +43,7 @@ nav{background:var(--bar);display:flex;gap:2px;padding:0 6px 6px;overflow-x:auto
   <button class="hb" id="bNew">New</button>
   <button class="hb" id="bIO">Import / Export</button>
   <button class="hb" id="bOL" aria-pressed="false">Outliner</button>
+  <button class="hb" id="bImg">Save image</button>
   <span class="sp"></span>
   <label>Units <select id="units"><option value="m">Meters</option><option value="cm">Centimeters</option><option value="mm">Millimeters</option><option value="ft">Feet</option></select></label>
   <label><input type="checkbox" id="gsnap" checked> Snap</label>
@@ -150,6 +151,15 @@ dialog textarea{width:100%;height:240px;font:12px/1.4 ui-monospace,Menlo,monospa
   <div class="vcb"><label for="vcb" id="vcbl">Measurements</label><input id="vcb" inputmode="text" autocomplete="off" spellcheck="false"></div>
 </footer>
 
+<dialog id="imgdlg"><form method="dialog">
+  <h2>Save image</h2>
+  <div class="tabs" id="imgSize"><button type="button" class="btn" data-k="1" aria-pressed="true">Screen size</button><button type="button" class="btn" data-k="2">2×</button><button type="button" class="btn" data-k="4">4×</button></div>
+  <div class="acts" style="margin:0 0 10px"><label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="imgClean" checked> Hide grid and axes</label><label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="imgTrans"> Transparent background</label></div>
+  <img id="imgPrev" alt="Rendered view of the model" style="width:100%;border:1px solid var(--line);border-radius:8px;background:repeating-conic-gradient(#0001 0 25%,transparent 0 50%) 0 0/16px 16px">
+  <p class="muted" id="imgMeta"></p>
+  <div class="acts"><a class="btn pri" id="imgDl" download="formwork.png" style="display:inline-flex;align-items:center;text-decoration:none">Download PNG</a><button type="button" class="btn" id="imgCopy">Copy image</button><span style="flex:1"></span><button class="btn" value="close">Close</button></div>
+  <p class="muted">If the download doesn’t start, right-click (or long-press) the picture and save it.</p>
+</form></dialog>
 <dialog id="dlg"><form method="dialog">
   <h2>Import / Export</h2>
   <p class="muted">Copy the text and save it with the matching file extension, or paste a saved project (.json) and load it.</p>
@@ -428,10 +438,11 @@ const ground=new THREE.Mesh(new THREE.PlaneGeometry(400,400),new THREE.ShadowMat
 ground.rotation.x=-PI/2; ground.position.y=-0.003; ground.receiveShadow=true; scene.add(ground);
 const grid=new THREE.GridHelper(60,60,0x8a96a3,0x8a96a3);
 grid.material.transparent=true; grid.material.opacity=.3; grid.material.depthWrite=false; grid.position.y=-0.002; scene.add(grid);
+const axesObjs=[];
 function axisLine(dir,color){
   const a=new THREE.Line(new THREE.BufferGeometry().setFromPoints([V3(),dir.clone().multiplyScalar(600)]),new THREE.LineBasicMaterial({color}));
   const b=new THREE.Line(new THREE.BufferGeometry().setFromPoints([V3(),dir.clone().multiplyScalar(-600)]),new THREE.LineDashedMaterial({color,dashSize:.3,gapSize:.2,transparent:true,opacity:.55}));
-  b.computeLineDistances(); scene.add(a,b);
+  b.computeLineDistances(); scene.add(a,b); axesObjs.push(a,b);
 }
 axisLine(V3(1,0,0),0xd23b2e); axisLine(V3(0,0,-1),0x2e9a3e); axisLine(V3(0,1,0),0x2e5fd2);
 const AX={x:V3(1,0,0),z:V3(0,0,-1),y:V3(0,1,0)};
@@ -1629,7 +1640,7 @@ vcb.addEventListener('blur',()=>vEdit=false);
 addEventListener('keydown',e=>{
   const t=e.target, k=e.key, mod=e.ctrlKey||e.metaKey;
   if(t===vcb){ if(k==='Enter'){e.preventDefault(); applyVCB(vcb.value); vEdit=false; vcb.value=''; vcb.blur();} else if(k==='Escape'){vEdit=false; vcb.blur(); cancelTool();} return; }
-  if(t.matches('input,textarea,select')||$('#dlg').open) return;
+  if(t.matches('input,textarea,select')||$('#dlg').open||$('#imgdlg').open) return;
   if(mod&&k.toLowerCase()==='z'){e.preventDefault(); e.shiftKey?redo():undo(); return;}
   if(mod&&k.toLowerCase()==='y'){e.preventDefault(); redo(); return;}
   if(mod&&k.toLowerCase()==='a'){e.preventDefault(); sel=new Set(objs.filter(o=>!hidden(o)).map(o=>o.id)); rebuild(false); return;}
@@ -1976,6 +1987,28 @@ function import3D(file){
   else toast('Use an STL or OBJ file');
 }
 $('#impFile').onchange=e=>{ const f=e.target.files[0]; e.target.value=''; if(!f) return; if(/^image\//.test(f.type)||/\.(png|jpe?g|webp)$/i.test(f.name)) importImage(f); else import3D(f); };
+/* image export */
+let imgK=1;
+function renderImage(){
+  const k=imgK, clean=$('#imgClean').checked, trans=$('#imgTrans').checked, w0=vp.clientWidth, h0=vp.clientHeight, W=Math.round(w0*k), H=Math.round(h0*k), pr=renderer.getPixelRatio();
+  const hide=[grid,...axesObjs].filter(()=>clean).concat([preview,scaleG,ctx]), was=hide.map(o=>o.visible); hide.forEach(o=>o.visible=false);
+  renderer.setPixelRatio(1); renderer.setSize(W,H,false); renderer.render(scene,camera);
+  const c=document.createElement('canvas'); c.width=W; c.height=H; const g=c.getContext('2d');
+  if(!trans){ const cols=(getComputedStyle(vp).backgroundImage.match(/rgba?\([^)]+\)/g)||['#c4dbef','#f3f5f1']), gr=g.createLinearGradient(0,0,0,H); gr.addColorStop(0,cols[0]); gr.addColorStop(1,cols[1]||cols[0]); g.fillStyle=gr; g.fillRect(0,0,W,H); }
+  g.drawImage(renderer.domElement,0,0);
+  renderer.setPixelRatio(pr); renderer.setSize(w0,h0,false); hide.forEach((o,i)=>o.visible=was[i]);
+  const css=getComputedStyle(document.body), ink=css.color, card=getComputedStyle($('#panel')).backgroundColor;
+  const label=(e,anchor)=>{ if(e.style.display==='none') return; const sp=toScreen(e._at,{width:W,height:H}); if(sp.z>1) return;
+    const fs=(e.classList.contains('nlab')?13:12)*k; g.font=`600 ${fs}px Manrope, system-ui, sans-serif`; const lines=e.textContent.split('\n'), tw=Math.max(...lines.map(t=>g.measureText(t).width)), pad=7*k, bw=tw+pad*2, bh=lines.length*fs*1.3+pad;
+    let x=sp.x-bw/2, y=anchor==='bottom'?sp.y-bh:sp.y-bh/2; g.fillStyle=card; g.strokeStyle=ink; g.lineWidth=1.2*k; g.beginPath(); g.roundRect(x,y,bw,bh,6*k); g.fill(); g.stroke();
+    g.fillStyle=ink; g.textBaseline='top'; lines.forEach((t,i)=>g.fillText(t,x+pad,y+pad/2+i*fs*1.3)); };
+  for(const e of dimLabels.values()) label(e,'center'); for(const e of noteLabels.values()) label(e,'bottom');
+  const url=c.toDataURL('image/png'); $('#imgPrev').src=url; $('#imgDl').href=url; $('#imgMeta').textContent=`${W} × ${H} pixels · ${(url.length*0.75/1048576).toFixed(1)} MB`;
+  $('#imgCopy').onclick=()=>c.toBlob(b=>{ try{ navigator.clipboard.write([new ClipboardItem({'image/png':b})]).then(()=>toast('Image copied'),()=>toast('Copying isn’t allowed here. Right-click the picture to save it.')); }catch{ toast('Copying isn’t allowed here. Right-click the picture to save it.'); } });
+}
+$('#bImg').onclick=()=>{ cancelTool(); $('#imgdlg').showModal(); renderImage(); };
+$('#imgSize').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; imgK=+b.dataset.k; document.querySelectorAll('#imgSize button').forEach(x=>x.setAttribute('aria-pressed',x===b)); renderImage(); };
+$('#imgClean').onchange=renderImage; $('#imgTrans').onchange=renderImage;
 function loadProject(text){
   try{ const d=JSON.parse(text); if(!d||!Array.isArray(d.objs)) throw 0; snapshot(); loadModel(d); rebuild(); view(V3(...VIEWS.iso)); dlg.close(); toast(`Loaded ${objs.length} objects`); }
   catch{ toast('That isn’t a Formwork project file'); }

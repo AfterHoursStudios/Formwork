@@ -19,6 +19,7 @@ A browser-based 3D modeler in the spirit of SketchUp. It's a single static page 
 - Saved scenes (camera views) and a parallel-projection toggle for plans and elevations
 - Groups, outliner, hide/show, section cut
 - Typed dimensions in m, cm, mm or ft; snapping and axis locks
+- Import images as scaled tracing underlays, and STL/OBJ models as solids
 - Undo/redo, autosave in the browser, project import/export, OBJ/STL/glTF export
 
 ## Run locally

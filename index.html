@@ -142,7 +142,10 @@ dialog textarea{width:100%;height:240px;font:12px/1.4 ui-monospace,Menlo,monospa
   <p class="muted">Copy the text and save it with the matching file extension, or paste a saved project (.json) and load it.</p>
   <div class="tabs" id="fmts"><button type="button" class="btn" data-f="json">Project .json</button><button type="button" class="btn" data-f="obj">OBJ</button><button type="button" class="btn" data-f="stl">STL</button><button type="button" class="btn" data-f="gltf">glTF</button></div>
   <textarea id="io" spellcheck="false"></textarea>
-  <div class="acts"><button type="button" class="btn pri" id="bCopy">Copy</button><button type="button" class="btn" id="bLoad">Load pasted project</button><label class="btn" style="display:inline-flex;align-items:center">Open .json file<input type="file" id="file" accept=".json,application/json" hidden></label><span style="flex:1"></span><button class="btn" value="close">Close</button></div>
+  <h2 style="margin-top:16px">Import into this model</h2>
+  <p class="muted">An image (PNG, JPG) is laid flat on the ground as a tracing underlay. An STL or OBJ file becomes a solid.</p>
+  <div class="acts" style="align-items:center"><label class="muted" for="impUnit">3D file units</label><select id="impUnit" class="btn"><option value="0.001">Millimeters</option><option value="0.01">Centimeters</option><option value="1">Meters</option><option value="0.0254">Inches</option></select><label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="impZup" checked> Z points up</label><label class="btn pri" style="display:inline-flex;align-items:center">Choose image or 3D file<input type="file" id="impFile" accept=".png,.jpg,.jpeg,.webp,.stl,.obj,image/*" hidden></label></div>
+  <div class="acts"><button type="button" class="btn pri" id="bCopy">Copy</button><button type="button" class="btn" id="bLoad">Load pasted project</button><label class="btn" style="display:inline-flex;align-items:center">Open project .json<input type="file" id="file" accept=".json,application/json" hidden></label><span style="flex:1"></span><button class="btn" value="close">Close</button></div>
 </form></dialog>
 
 <script>setTimeout(()=>{if(!window.__fw)document.getElementById('hint').textContent="Couldn't load the 3D engine. Check your connection and reload."},15000)</script>
@@ -158,6 +161,8 @@ import {OBJExporter} from 'three/addons/exporters/OBJExporter.js';
 import {STLExporter} from 'three/addons/exporters/STLExporter.js';
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+import {STLLoader} from 'three/addons/loaders/STLLoader.js';
+import {OBJLoader} from 'three/addons/loaders/OBJLoader.js';
 import {Brush,Evaluator,ADDITION,SUBTRACTION,INTERSECTION} from 'three-bvh-csg';
 window.__fw=1;
 {
@@ -226,7 +231,7 @@ function threadGeom(r,h,th){
   const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3)); g.setIndex(idx); g.computeVertexNormals(); return g;
 }
 function localOutline(o){
-  if(o.type==='box'){const a=o.w/2,b=o.d/2;return[[-a,-b],[a,-b],[a,b],[-a,b]];}
+  if(o.type==='box'||o.type==='img'){const a=o.w/2,b=o.d/2;return[[-a,-b],[a,-b],[a,b],[-a,b]];}
   if(o.type==='poly'||o.type==='path') return o.pts;
   if(o.type==='cyl'){const n=o.seg||48;return Array.from({length:n},(_,i)=>{const t=i/n*2*PI;return[o.r*Math.sin(t),o.r*Math.cos(t)];});}
   return null;
@@ -235,6 +240,7 @@ function geomFor(o){
   let g; const h=o.h;
   if(o.type==='path'){ g=new THREE.BufferGeometry().setFromPoints(o.pts.map(p=>new THREE.Vector3(p[0],0,p[1]))); return g; }
   if(o.type==='mesh'){ g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.Float32BufferAttribute(o.tri,3)); g.computeVertexNormals(); return g; }
+  if(o.type==='img'){ g=new THREE.PlaneGeometry(o.w,o.d); g.rotateX(-PI/2); return g; }
   if(o.type==='box'&&h>=FLAT&&!o.ed){ g=new THREE.BoxGeometry(o.w,h,o.d); g.translate(0,h/2,0); return g; }
   if(o.type==='cyl'){
     const seg=o.seg||48;
@@ -452,6 +458,7 @@ function boxUV(g){
   g.setAttribute('uv',new THREE.BufferAttribute(uv,2));
 }
 function makeMat(o,s){
+  if(o.type==='img') return new THREE.MeshBasicMaterial({map:texFor(o.src)||null,color:s?0xbcd4ff:0xffffff,transparent:(o.op??1)<1,opacity:o.op??1,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1,depthWrite:(o.op??1)>=1});
   const base={side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1,emissive:s?0x1f6bff:0,emissiveIntensity:s?.3:0};
   const mi=o.mat&&matInfo(o.mat);
   if(!mi) return new THREE.MeshStandardMaterial({...base,color:o.color,roughness:.85});
@@ -461,7 +468,7 @@ function makeMat(o,s){
 }
 
 /* ---------- model ---------- */
-let objs=[], groups=[], tags=[], dims=[], guides=[], notes=[], selNote=null, selDim=null, sel=new Set(), openGroup=null, nextId=1, nextGid=1;
+let images={}, objs=[], groups=[], tags=[], dims=[], guides=[], notes=[], selNote=null, selDim=null, sel=new Set(), openGroup=null, nextId=1, nextGid=1;
 let meshes=[], lines=[], verts=[], hov=null;
 let undoStack=[], redoStack=[], lastOp=null;
 const objById=id=>objs.find(o=>o.id===id);
@@ -476,15 +483,17 @@ function prune(){ for(const i of [...sel]) if(!objById(i)) sel.delete(i); groups
 const hidden=o=>o.hidden||(o.gid&&grpById(o.gid)?.hidden)||(o.tag&&tags.find(t=>t.id===o.tag)?.hidden);
 const members=gid=>objs.filter(o=>o.gid===gid).map(o=>o.id);
 const idsFor=o=>o.gid&&o.gid!==openGroup?members(o.gid):[o.id];
-const TYPE={box:['Rectangle','Box'],cyl:['Circle','Cylinder'],poly:['Face','Solid'],mesh:['Solid','Solid'],path:['Path','Path']};
+const TYPE={img:['Image','Image'],box:['Rectangle','Box'],cyl:['Circle','Cylinder'],poly:['Face','Solid'],mesh:['Solid','Solid'],path:['Path','Path']};
 const nameOf=o=>o.name||`${TYPE[o.type][o.h>=FLAT?1:0]}${o.th?' (threaded)':''} ${o.id}`;
 
 /* geometry cache */
 const gcache=new Map();
 const gkey=o=>o.type==='mesh'?'m'+o.mid:JSON.stringify([o.type,o.w,o.d,o.h<FLAT?0:o.h,o.r,o.seg,o.pts,o.ed,o.th]);
+const imgTex=new Map();
+function texFor(key){ let t=imgTex.get(key); if(!t&&images[key]){ t=new THREE.TextureLoader().load(images[key]); t.colorSpace=THREE.SRGBColorSpace; t.anisotropy=4; imgTex.set(key,t); } return t; }
 function cached(o,used){
   const k=gkey(o); let c=gcache.get(k);
-  if(!c){ const g=geomFor(o); if(o.type!=='path') boxUV(g); c={g,e:o.type==='path'?null:o.type==='mesh'?meshEdges(o.tri):new THREE.EdgesGeometry(g,o.th?80:25)}; gcache.set(k,c); }
+  if(!c){ const g=geomFor(o); if(o.type!=='path'&&o.type!=='img') boxUV(g); c={g,e:o.type==='path'?null:o.type==='mesh'?(o.tri.length>180000?new THREE.EdgesGeometry(g,30):meshEdges(o.tri)):new THREE.EdgesGeometry(g,o.th?80:25)}; gcache.set(k,c); }
   used.add(k); return c;
 }
 function vertsOf(o){
@@ -510,7 +519,7 @@ function rebuild(save=true,panel=true){
       m=new THREE.Line(c.g,new THREE.LineBasicMaterial({color:s?0x1f6bff:0x6b2fb3})); lines.push(m);
     } else {
       const mat=makeMat(o,s);
-      m=new THREE.Mesh(c.g,mat); m.castShadow=o.h>=FLAT&&o.mat!=='glass'; m.receiveShadow=true;
+      m=new THREE.Mesh(c.g,mat); m.castShadow=o.h>=FLAT&&o.mat!=='glass'; if(o.type==='img') m.receiveShadow=false; m.receiveShadow=true;
       m.add(new THREE.LineSegments(c.e,s?selLineMat:lineMat)); meshes.push(m);
     }
     m.position.copy(P(o)).add(lift); m.quaternion.copy(q); m.userData.id=o.id; world.add(m);
@@ -770,7 +779,7 @@ function clickSelect(shift){
   rebuild(false);
 }
 function applyPaint(o,v){ if(v.startsWith('mat:')) o.mat=v.slice(4); else { o.color=v; delete o.mat; } }
-function paintClick(){ const h=pickAny(); if(!h) return; snapshot(); idsFor(objById(h.object.userData.id)).forEach(i=>applyPaint(objById(i),opts.paint)); rebuild(); }
+function paintClick(){ const h=pickAny(); if(!h) return; snapshot(); idsFor(objById(h.object.userData.id)).forEach(i=>{ const o=objById(i); if(o.type!=='img') applyPaint(o,opts.paint); }); rebuild(); }
 function removeHit(){ const h=pickAny(); if(!h) return false; const ids=new Set(idsFor(objById(h.object.userData.id))); objs=objs.filter(o=>!ids.has(o.id)); prune(); return true; }
 function eraseHover(){ if(removeHit()){ T.n++; rebuild(false,false); } }
 function eraseClick(){ if(!pickAny()) return; snapshot(); removeHit(); rebuild(); }
@@ -961,6 +970,7 @@ function applyPush(st,s){
 function startPush(){
   const h=pickFace(); if(!h) return toast('Click a face to push or pull it');
   const o=objById(h.object.userData.id), n=h.face.normal; let key;
+  if(o.type==='img') return toast('Images are flat references. Draw over them, then push/pull your shapes.');
   if(o.type==='mesh'){
     const R=meshRegion(o,h.faceIndex); if(!R) return toast('Couldn’t find a flat face there');
     snapshot(); T={phase:1,dragStart:true,mesh:true,id:o.id,R,axis:R.D.n.clone(),anchor:h.point.clone(),s:0}; setHover(null); return;
@@ -1030,6 +1040,7 @@ function inPoly(x,z,W){ let c=false; for(let i=0,j=W.length-1;i<W.length;j=i++){
 function startOffset(){
   const h=pickFace(); if(!h) return toast('Click a face to offset');
   const o=objById(h.object.userData.id);
+  if(o.type==='img') return toast('Draw over the image, then offset your shapes.');
   if(o.type==='mesh'){ const R=meshRegion(o,h.faceIndex); if(!R) return toast('Couldn’t find a flat face there'); T={phase:1,dragStart:true,mesh:true,D:R.D,L:R.outer,d:0}; setHover(null); return; }
   if(o.h>=FLAT&&h.face.normal.y<0.99) return toast('Click the end face the shape was pulled out to');
   T={phase:1,dragStart:true,id:o.id,ly:o.h>=FLAT?o.h:0,L:localOutline(o),host:isSolid(o)?o.id:(o.host||null),d:0};
@@ -1154,7 +1165,7 @@ function followClick(){
   const h=pickAny(); if(!h) return toast(T.prof?'Click the path':'Click a flat profile face first');
   const o=objById(h.object.userData.id);
   if(!T.prof){
-    if(o.type==='path'||o.type==='mesh'||o.h>=FLAT) return toast('Pick a flat face as the profile: draw its cross-section first');
+    if(o.type==='path'||o.type==='mesh'||o.type==='img'||o.h>=FLAT) return toast('Pick a flat face as the profile: draw its cross-section first');
     T={phase:1,prof:o.id}; sel=new Set([o.id]); rebuild(false); hint('Profile chosen. Now click the path: a drawn path, a face, or a solid (follows its end edge).'); return;
   }
   if(o.id===T.prof) return toast('Pick a different object as the path');
@@ -1566,6 +1577,7 @@ const KEYS=[['Space','Select'],['L','Line'],['A','Arc'],['R','Rectangle'],['C','
 const eul=o=>new THREE.Euler().setFromQuaternion(Q(o),'YXZ');
 const deg=r=>+((r*180/PI)%360).toFixed(2);
 function val(o,k){
+  if(k==='op') return Math.round((o.op??1)*100);
   if(k==='rx') return deg(eul(o).x); if(k==='ry') return deg(eul(o).y); if(k==='rz') return deg(eul(o).z);
   if(k==='zz') return num(-o.z); if(k==='seg') return o.seg||48; if(k==='ed.s') return num(o.ed.s); if(k==='th.p') return num(o.th.p); if(k==='th.d') return num(o.th.d);
   return num(o[k]);
@@ -1610,6 +1622,7 @@ function renderPanel(){
   } else if(list.length===1){
     const o=list[0], F=[];
     if(o.type==='box') F.push(['w','Width'],['d','Depth']);
+    if(o.type==='img') F.push(['w','Real width'],['op','Opacity %']);
     if(o.type==='cyl') F.push(['r','Radius'],['seg','Sides']);
     if(o.type!=='path'&&o.type!=='mesh') F.push(['h','Height']);
     F.push(['x','X'],['zz','Y'],['y','Elevation'],['ry','Turn (blue) °'],['rx','Tilt (red) °'],['rz','Tilt (green) °']);
@@ -1617,7 +1630,7 @@ function renderPanel(){
     if(o.th) F.push(['th.p','Pitch'],['th.d','Thread depth']);
     h+=`<h2>${esc(nameOf(o))}</h2><div class="row"><label for="oname">Name</label><input id="oname" value="${esc(o.name||'')}" placeholder="${esc(nameOf(o))}"></div><!--TAG--><p class="muted">Sizes in ${UNITS[unit].s} · type a value and press Enter${o.type==='mesh'?' · height '+fmt(o.h):''}</p>`
      +F.map(([k,l])=>inp('f_'+k.replace('.','_'),l,val(o,k),`data-k="${k}"`)).join('')
-     +(o.type==='path'?'':sw(o.mat?'mat:'+o.mat:o.color,'obj')+`<div class="row"><label for="oc">Custom color</label><input type="color" id="oc" value="${o.color}"></div>`)
+     +(o.type==='path'||o.type==='img'?'':sw(o.mat?'mat:'+o.mat:o.color,'obj')+`<div class="row"><label for="oc">Custom color</label><input type="color" id="oc" value="${o.color}"></div>`)
      +`<div class="acts">${o.h<FLAT&&o.type!=='path'?'<button class="btn pri" data-a="push">Push/Pull</button>':''}${o.ed?'<button class="btn" data-a="noed">Remove edge</button>':''}${o.th?`<button class="btn" data-a="hand">${o.th.hand==='L'?'Left':'Right'}-hand ⇄</button><button class="btn" data-a="noth">Remove thread</button>`:''}<button class="btn" data-a="group">Make group</button><button class="btn" data-a="comp">Make component</button><button class="btn" data-a="hide">Hide</button></div>`+xf+`<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
   } else if(list.length>1){
     const ns=list.filter(isSolid).length;
@@ -1642,7 +1655,9 @@ $('#panel').addEventListener('change',e=>{
   if(t.id==='gname'){ const g=grpById(list[0]?.gid); if(g){ snapshot(); g.name=t.value.trim().slice(0,60)||g.name; rebuild(); } return; }
   if(t.id==='scl'){ const f=parseFloat(t.value)/100; if(!(f>0)) return toast('Type a percentage, like 150'); return scaleSel(f); }
   if(t.dataset.k&&list.length===1){
-    const o=list[0], k=t.dataset.k, isA=k[0]==='r'&&k.length===2, v=isA?parseFloat(t.value)*PI/180:k==='seg'?parseInt(t.value):parseLen(t.value);
+    const o=list[0], k=t.dataset.k;
+    if(k==='op'){ const p=parseFloat(t.value); if(!isFinite(p)) return renderPanel(); snapshot(); o.op=Math.max(0.05,Math.min(1,p/100)); return rebuild(); }
+    const isA=k[0]==='r'&&k.length===2, v=isA?parseFloat(t.value)*PI/180:k==='seg'?parseInt(t.value):parseLen(t.value);
     if(!isFinite(v)){ toast('Couldn’t read that value'); return renderPanel(); }
     snapshot();
     if(isA){ const e2=eul(o); e2[k[1]]=v; o.q=new THREE.Quaternion().setFromEuler(e2).toArray().map(r5); }
@@ -1650,6 +1665,7 @@ $('#panel').addEventListener('change',e=>{
     else if(k==='seg') o.seg=Math.max(3,Math.min(96,v));
     else if(k==='ed.s') o.ed.s=Math.max(MIN,Math.abs(v));
     else if(k==='th.p') o.th.p=Math.max(MIN,Math.abs(v)); else if(k==='th.d') o.th.d=Math.min(Math.abs(v),o.r*0.45);
+    else if(k==='w'&&o.type==='img'){ const ar=o.d/o.w; o.w=Math.max(MIN,Math.abs(v)); o.d=o.w*ar; }
     else if(k==='w'||k==='d'||k==='r') o[k]=Math.max(MIN,Math.abs(v)); else o[k]=v;
     rebuild();
   } else if(t.id==='oc'){ snapshot(); list.forEach(o=>applyPaint(o,t.value)); rebuild(); }
@@ -1746,12 +1762,13 @@ $('#views').addEventListener('click',e=>{ const v=e.target.dataset.v; if(!v) ret
 
 /* ---------- persistence & IO ---------- */
 const KEY='formwork.model.v1'; let warned=false;
-function persist(){ try{ localStorage.setItem(KEY,JSON.stringify({unit,objs,groups,tags,dims,guides,notes,scenes})); }catch{ if(!warned){ warned=true; toast('Model too big to autosave here. Export a project file to keep it.'); } } }
+const usedImages=()=>{ const u={}; for(const o of objs) if(o.type==='img'&&images[o.src]) u[o.src]=images[o.src]; return u; };
+function persist(){ try{ localStorage.setItem(KEY,JSON.stringify({unit,objs,groups,tags,dims,guides,notes,scenes,images:usedImages()})); }catch{ if(!warned){ warned=true; toast('Model too big to autosave here. Export a project file to keep it.'); } } }
 function sanitize(d){
   const ok=n=>typeof n==='number'&&isFinite(n), list=Array.isArray(d.objs)?d.objs:[];
   const good=o=>o&&ok(o.x)&&ok(o.y)&&ok(o.z)&&ok(o.h)&&(
     o.type==='box'?ok(o.w)&&ok(o.d):o.type==='cyl'?ok(o.r):o.type==='poly'?Array.isArray(o.pts)&&o.pts.length>=3&&o.pts.every(p=>ok(p[0])&&ok(p[1])):
-    o.type==='path'?Array.isArray(o.pts)&&o.pts.length>=2&&o.pts.every(p=>ok(p[0])&&ok(p[1])):o.type==='mesh'?Array.isArray(o.tri)&&o.tri.length%9===0&&o.tri.length>0:false);
+    o.type==='img'?ok(o.w)&&ok(o.d)&&typeof o.src==='string'&&!!(d.images||{})[o.src]:o.type==='path'?Array.isArray(o.pts)&&o.pts.length>=2&&o.pts.every(p=>ok(p[0])&&ok(p[1])):o.type==='mesh'?Array.isArray(o.tri)&&o.tri.length%9===0&&o.tri.length>0:false);
   const gs2=(Array.isArray(d.groups)?d.groups:[]).filter(g=>g&&ok(g.id)).map(g=>({id:g.id,name:String(g.name||'Group').slice(0,60),...(g.hidden?{hidden:true}:{}),...(ok(g.cid)?{cid:g.cid}:{})}));
   const kept=list.filter(good), idMap=new Map(kept.map((o,i)=>[o.id,i+1]));
   const objs2=kept.map((o,i)=>{ const q={...o,id:i+1,color:/^#[0-9a-f]{6}$/i.test(o.color)?o.color:DEF};
@@ -1783,22 +1800,54 @@ function sample(){ return {groups:[{id:1,name:'Cabin'}],objs:[
   {id:6,type:'poly',x:-5,y:0,z:1,h:.5,color:'#7fa36b',name:'Planter',pts:[[-1,-2],[1,-2],[1,0],[0,0],[0,2],[-1,2]]},
   {id:7,type:'cyl',x:-3.4,y:.6,z:-1.2,r:.12,h:2.2,color:'#a0522d',mat:'wood',name:'Leaning pole',q:[0.2588,0,0,0.9659]}
 ]}; }
-function loadModel(d){ const s=sanitize(d); objs=s.objs; groups=s.groups; tags=s.tags; dims=s.dims; scenes=s.scenes; activeScene=null; guides=s.guides; notes=s.notes; selDim=null; selNote=null; nextId=objs.reduce((m,o)=>Math.max(m,o.id),0)+1; nextGid=groups.reduce((m,g)=>Math.max(m,g.id),0)+1; if(UNITS[d.unit]) unit=d.unit; $('#units').value=unit; sel.clear(); openGroup=null; }
+function loadModel(d){ const s=sanitize(d); images={}; for(const [k,v] of Object.entries(d.images||{})) if(typeof v==='string'&&/^data:image\/(png|jpeg|webp);base64,/.test(v)) images[k]=v;
+  objs=s.objs.filter(o=>o.type!=='img'||images[o.src]); groups=s.groups; tags=s.tags; dims=s.dims; scenes=s.scenes; activeScene=null; guides=s.guides; notes=s.notes; selDim=null; selNote=null; nextId=objs.reduce((m,o)=>Math.max(m,o.id),0)+1; nextGid=groups.reduce((m,g)=>Math.max(m,g.id),0)+1; if(UNITS[d.unit]) unit=d.unit; $('#units').value=unit; sel.clear(); openGroup=null; }
 let restored=false;
 try{ const d=JSON.parse(localStorage.getItem(KEY)); if(d&&Array.isArray(d.objs)){ loadModel(d); restored=true; } }catch{}
 if(!restored) loadModel(sample());
 
 const dlg=$('#dlg'), io=$('#io');
-function exportGroup(){ const g=new THREE.Group(); for(const o of objs){ if(o.type==='path') continue; const g=geomFor(o); boxUV(g); const m=new THREE.Mesh(g,makeMat(o,false)); m.position.copy(P(o)); m.quaternion.copy(Q(o)); m.name=nameOf(o); g.add(m);} g.updateMatrixWorld(true); return g; }
+function exportGroup(){ const g=new THREE.Group(); for(const o of objs){ if(o.type==='path'||o.type==='img') continue; const g=geomFor(o); boxUV(g); const m=new THREE.Mesh(g,makeMat(o,false)); m.position.copy(P(o)); m.quaternion.copy(Q(o)); m.name=nameOf(o); g.add(m);} g.updateMatrixWorld(true); return g; }
 function doExport(f){
   document.querySelectorAll('#fmts button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.f===f));
   try{
-    if(f==='json') io.value=JSON.stringify({app:'formwork',version:7,unit,objs,groups,tags,dims,guides,notes,scenes});
+    if(f==='json') io.value=JSON.stringify({app:'formwork',version:8,unit,objs,groups,tags,dims,guides,notes,scenes,images:usedImages()});
     else if(f==='obj') io.value=new OBJExporter().parse(exportGroup());
     else if(f==='stl') io.value=new STLExporter().parse(exportGroup());
     else new GLTFExporter().parse(exportGroup(),r=>io.value=JSON.stringify(r),err=>io.value='Export failed: '+err,{binary:false});
   }catch(err){ io.value='Export failed: '+err.message; }
 }
+/* importing images and 3D files */
+function importImage(file){
+  const fr=new FileReader();
+  fr.onload=()=>{ const im=new Image(); im.onload=()=>{
+    const k=Math.min(1,2048/Math.max(im.width,im.height)), c=canvasOf(1,()=>{}); c.width=Math.round(im.width*k); c.height=Math.round(im.height*k); c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+    const key='i'+uid(); images[key]=c.toDataURL('image/jpeg',0.85);
+    const w=10, o=addObj({type:'img',x:0,y:0,z:0,w,d:w*c.height/c.width,h:0,src:key,op:0.85,name:file.name.replace(/\.[^.]+$/,'').slice(0,40)});
+    rebuild(); view(V3(...VIEWS.top)); dlg.close(); toast('Image placed 10 m wide. Set its real width in the panel, or measure something on it and scale it.');
+  }; im.onerror=()=>toast('That image couldn’t be read'); im.src=fr.result; };
+  fr.readAsDataURL(file);
+}
+function import3D(file){
+  const ext=file.name.split('.').pop().toLowerCase(), u=+$('#impUnit').value, zup=$('#impZup').checked;
+  const done=geoms=>{
+    busy(()=>{
+      const parts=[]; for(const g0 of geoms){ let g=g0.index?g0.toNonIndexed():g0; g.deleteAttribute('uv'); g.deleteAttribute('normal'); if(g.attributes.color) g.deleteAttribute('color'); parts.push(g.attributes.position.array); }
+      const total=parts.reduce((n,a)=>n+a.length,0); if(!total) return toast('No surfaces found in that file');
+      if(total/9>400000) return toast('That model is too detailed (over 400,000 triangles)');
+      const all=new Float32Array(total); let off=0; for(const a of parts){ all.set(a,off); off+=a.length; }
+      const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.BufferAttribute(all,3));
+      g.scale(u,u,u); if(zup) g.rotateX(-PI/2); g.computeBoundingBox(); const b=g.boundingBox; g.translate(-(b.min.x+b.max.x)/2,-b.min.y,-(b.min.z+b.max.z)/2);
+      const m=meshFrom(g); if(!m) return toast('No surfaces found in that file');
+      snapshot(); Object.assign(m,{id:nextId++,color:'#c8ccd2',name:file.name.replace(/\.[^.]+$/,'').slice(0,40)}); objs.push(m); sel=new Set([m.id]); rebuild(); view(V3(...VIEWS.iso)); dlg.close();
+      toast(`Imported ${(total/9).toLocaleString()} triangles, ${fmt(m.h)} tall`+(total/9>20000?'. Detailed models can be slow to cut and join.':''));
+    });
+  };
+  if(ext==='stl') file.arrayBuffer().then(buf=>{ try{ done([new STLLoader().parse(buf)]); }catch{ toast('That STL file couldn’t be read'); } });
+  else if(ext==='obj') file.text().then(txt=>{ try{ const grp=new OBJLoader().parse(txt), gs3=[]; grp.updateMatrixWorld(true); grp.traverse(c=>{ if(c.isMesh){ const g=c.geometry.clone(); g.applyMatrix4(c.matrixWorld); gs3.push(g); } }); done(gs3); }catch{ toast('That OBJ file couldn’t be read'); } });
+  else toast('Use an STL or OBJ file');
+}
+$('#impFile').onchange=e=>{ const f=e.target.files[0]; e.target.value=''; if(!f) return; if(/^image\//.test(f.type)||/\.(png|jpe?g|webp)$/i.test(f.name)) importImage(f); else import3D(f); };
 function loadProject(text){
   try{ const d=JSON.parse(text); if(!d||!Array.isArray(d.objs)) throw 0; snapshot(); loadModel(d); rebuild(); view(V3(...VIEWS.iso)); dlg.close(); toast(`Loaded ${objs.length} objects`); }
   catch{ toast('That isn’t a Formwork project file'); }

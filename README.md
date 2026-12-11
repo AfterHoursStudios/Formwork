@@ -8,7 +8,7 @@ A browser-based 3D modeler in the spirit of SketchUp. It's a single static page 
 - Push/Pull faces, including faces of cut, joined or swept solids
 - Cut windows, doors and holes by pushing a shape into a solid
 - Union, Subtract and Intersect
-- Follow Me sweeps, Offset, Move/Copy with arrays, Rotate on any axis, Flip, Scale
+- Follow Me sweeps, Offset, Move/Copy with arrays, Rotate on any axis, Flip, and a Scale tool with handles for even scaling or one-way stretching
 - Chamfer and round: whole objects, single edges, inside corners, and whole rims (countersinks)
 - Screw threads on cylinders (subtract one from a solid to tap a hole)
 - Saved dimension labels that follow the unit setting
@@ -19,6 +19,7 @@ A browser-based 3D modeler in the spirit of SketchUp. It's a single static page 
 - Saved scenes (camera views) and a parallel-projection toggle for plans and elevations
 - Groups, outliner, hide/show, section cut
 - Typed dimensions in m, cm, mm or ft; snapping and axis locks
+- Area, volume (with litres) and surface area in the info panel, with totals for several objects
 - Import images as scaled tracing underlays, and STL/OBJ models as solids
 - Undo/redo, autosave in the browser, project import/export, OBJ/STL/glTF export
 

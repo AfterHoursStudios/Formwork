@@ -1652,6 +1652,26 @@ function val(o,k){
   if(k==='zz') return num(-o.z); if(k==='seg') return o.seg||48; if(k==='ed.s') return num(o.ed.s); if(k==='th.p') return num(o.th.p); if(k==='th.d') return num(o.th.d);
   return num(o[k]);
 }
+/* area and volume */
+const measCache=new Map();
+function measure(o){
+  const k=gkey(o); if(measCache.has(k)) return measCache.get(k);
+  const g=gcache.get(k)?.g||geomFor(o), p=g.attributes.position, idx=g.index, n=idx?idx.count:p.count, A=V3(),B=V3(),C=V3();
+  let area=0, vol=0;
+  for(let i=0;i<n;i+=3){ const a=idx?idx.getX(i):i, b=idx?idx.getX(i+1):i+1, c=idx?idx.getX(i+2):i+2; A.fromBufferAttribute(p,a); B.fromBufferAttribute(p,b); C.fromBufferAttribute(p,c);
+    const cr=B.clone().sub(A).cross(C.clone().sub(A)); area+=cr.length()/2; vol+=A.dot(B.clone().cross(C))/6; }
+  const r={area,vol:Math.abs(vol),flat:o.h<FLAT||o.type==='img'}; if(r.flat) r.area=o.type==='img'?o.w*o.d:area; // a flat face counts one side
+  if(measCache.size>500) measCache.clear(); measCache.set(k,r); return r;
+}
+function fmtA(a){ const u=UNITS[unit]; return (a*u.f*u.f).toLocaleString(undefined,{maximumFractionDigits:u.dp})+' '+u.s+'²'; }
+function fmtV(v){ const u=UNITS[unit]; let t=(v*u.f**3).toLocaleString(undefined,{maximumFractionDigits:u.dp})+' '+u.s+'³'; if(unit!=='ft') t+=` (${(v*1000).toLocaleString(undefined,{maximumFractionDigits:v*1000<10?2:0})} L)`; return t; }
+function measureLine(list){
+  const items=list.filter(o=>o.type!=='path'); if(!items.length) return '';
+  const ms=items.map(measure), solids=ms.filter(m=>!m.flat), flats=ms.filter(m=>m.flat), parts=[];
+  if(solids.length){ parts.push(`Volume <b>${fmtV(solids.reduce((a,m)=>a+m.vol,0))}</b>`); parts.push(`surface ${fmtA(solids.reduce((a,m)=>a+m.area,0))}`); }
+  if(flats.length) parts.push(`${solids.length?'faces':'Area'} <b>${fmtA(flats.reduce((a,m)=>a+m.area,0))}</b>`);
+  return `<p class="muted" style="color:var(--ink)">${items.length>1?'Total · ':''}${parts.join(' · ')}</p>`;
+}
 function toolPanel(){
   if(tool==='paint') return `<h2>Paint bucket</h2><p class="muted">Pick a color or a material, then click objects.</p>${sw(opts.paint,'paint')}<div class="row"><label for="pc">Custom</label><input type="color" id="pc" value="${opts.paint.startsWith('#')?opts.paint:'#c9b79c'}"></div>`;
   if(tool==='follow') return `<h2>Follow Me</h2><p class="muted">Draw the profile as a flat face, on the ground or on a wall facing you: its left edge sits on the path, right points outward, up is height. ${T.prof?'<b>Profile chosen</b> · now click the path.':'Click the profile first.'}</p><h3>Profile goes</h3>${segc('fside',[['out','Outside path'],['in','Inside path']])}<h3>Profile sits</h3>${segc('falign',[['above','On top of path'],['below','Hangs below path']])}`;
@@ -1708,6 +1728,7 @@ function renderPanel(){
   } else if(!h){
     h+=`<h2>Entity info</h2><p class="muted">Nothing selected.</p><details><summary class="muted" style="cursor:pointer">Keyboard shortcuts</summary><div class="keys">${KEYS.map(([a,b])=>`<kbd>${a}</kbd><span>${b}</span>`).join('')}</div></details>`;
   }
+  if(list.length) h=h.replace('<!--TAG-->','<!--MEAS--><!--TAG-->').replace('<!--MEAS-->',measureLine(list));
   if(list.length) h=h.replace('<!--TAG-->',`<div class="row"><label for="otag">Tag</label><select id="otag" style="height:36px;border:1px solid var(--line);border-radius:7px;background:var(--bg);font-size:16px;padding:0 6px"><option value="0">Untagged</option>${tags.map(t=>`<option value="${t.id}" ${list.every(o=>o.tag===t.id)?'selected':''}>${esc(t.name)}</option>`).join('')}<option value="new">New tag…</option></select></div>`);
   h+='<hr>'+scenesPanel()+tagsPanel()+'<hr>'+outliner();
   const sc=Pn.scrollTop; Pn.innerHTML=h; Pn.scrollTop=sc;

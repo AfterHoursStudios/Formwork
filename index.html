@@ -59,6 +59,9 @@ main{flex:1;position:relative;display:flex;min-height:0}
 #views{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:5px}
 #views button{min-width:58px;height:36px;border:0;border-radius:8px;background:color-mix(in srgb,var(--card) 90%,transparent);box-shadow:0 1px 4px #0003;cursor:pointer;font-size:12px;font-weight:700}
 #views button[aria-pressed=true]{background:var(--acc);color:#15181c}
+#scenes{position:absolute;left:10px;top:10px;display:flex;gap:6px;flex-wrap:wrap;max-width:calc(100% - 100px)}
+#scenes button{height:32px;padding:0 12px;border:0;border-radius:16px;background:color-mix(in srgb,var(--card) 90%,transparent);box-shadow:0 1px 4px #0003;cursor:pointer;font-size:12px;font-weight:700}
+#scenes button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 #secbox{position:absolute;left:10px;bottom:10px;background:color-mix(in srgb,var(--card) 92%,transparent);box-shadow:0 1px 4px #0003;border-radius:10px;padding:8px 12px;display:none;align-items:center;gap:10px;font-size:13px;font-weight:600}
 #secbox input{width:min(220px,40vw);accent-color:#d23b2e}
 #toast{position:absolute;left:50%;top:12px;transform:translateX(-50%);background:#15181c;color:#fff;padding:8px 14px;border-radius:8px;font-size:13px;display:none;max-width:90%;text-align:center;z-index:2}
@@ -103,7 +106,8 @@ aside hr{border:0;border-top:1px solid var(--line);margin:14px 0}
 <main>
   <div id="vp">
     <div id="snap"></div><div id="tip"></div><div id="dim"></div><div id="toast"></div><div id="busy">Working…</div>
-    <div id="views"><button data-v="iso">Iso</button><button data-v="top">Top</button><button data-v="front">Front</button><button data-v="right">Right</button><button data-v="fit">Fit</button><button data-v="sec" aria-pressed="false">Section</button></div>
+    <div id="views"><button data-v="iso">Iso</button><button data-v="top">Top</button><button data-v="front">Front</button><button data-v="right">Right</button><button data-v="fit">Fit</button><button data-v="sec" aria-pressed="false">Section</button><button data-v="par" aria-pressed="false">Parallel</button></div>
+    <div id="scenes"></div>
     <div id="secbox"><label for="sech">Cut height</label><input type="range" id="sech" min="0" max="5" step="0.01" value="1.5"><span id="secv"></span></div>
   </div>
   <aside id="panel"></aside>
@@ -391,7 +395,8 @@ renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 vp.prepend(renderer.domElement);
 const el=renderer.domElement;
 const scene=new THREE.Scene();
-const camera=new THREE.PerspectiveCamera(35,1,0.02,3000);
+const persp=new THREE.PerspectiveCamera(35,1,0.02,3000), ortho=new THREE.OrthographicCamera(-1,1,1,-1,-500,3000);
+let camera=persp, aspect=1;
 camera.position.set(14,10,16);
 const controls=new OrbitControls(camera,el);
 controls.zoomToCursor=true; controls.screenSpacePanning=true;
@@ -523,7 +528,7 @@ function rebuild(save=true,panel=true){
 /* ---------- picking, planes & snapping ---------- */
 const ray=new THREE.Raycaster(), ndc=new THREE.Vector2();
 let mx=0,my=0;
-function setRay(e){ const r=vp.getBoundingClientRect(); mx=e.clientX-r.left; my=e.clientY-r.top; ndc.set(mx/r.width*2-1,-(my/r.height)*2+1); ray.setFromCamera(ndc,camera); ray.params.Line.threshold=camera.position.distanceTo(controls.target)*0.012; }
+function setRay(e){ const r=vp.getBoundingClientRect(); mx=e.clientX-r.left; my=e.clientY-r.top; ndc.set(mx/r.width*2-1,-(my/r.height)*2+1); ray.setFromCamera(ndc,camera); ray.params.Line.threshold=(camera===ortho?(ortho.top-ortho.bottom)/ortho.zoom*0.5:camera.position.distanceTo(controls.target))*0.012; }
 const secOn=()=>renderer.clippingPlanes.length>0;
 const visibleHit=hs=>hs.find(h=>!secOn()||h.point.y<=secPlane.constant+1e-6)||null;
 const pickFace=()=>visibleHit(ray.intersectObjects(meshes,false));
@@ -1621,7 +1626,7 @@ function renderPanel(){
     h+=`<h2>Entity info</h2><p class="muted">Nothing selected.</p><details><summary class="muted" style="cursor:pointer">Keyboard shortcuts</summary><div class="keys">${KEYS.map(([a,b])=>`<kbd>${a}</kbd><span>${b}</span>`).join('')}</div></details>`;
   }
   if(list.length) h=h.replace('<!--TAG-->',`<div class="row"><label for="otag">Tag</label><select id="otag" style="height:36px;border:1px solid var(--line);border-radius:7px;background:var(--bg);font-size:16px;padding:0 6px"><option value="0">Untagged</option>${tags.map(t=>`<option value="${t.id}" ${list.every(o=>o.tag===t.id)?'selected':''}>${esc(t.name)}</option>`).join('')}<option value="new">New tag…</option></select></div>`);
-  h+='<hr>'+tagsPanel()+'<hr>'+outliner();
+  h+='<hr>'+scenesPanel()+tagsPanel()+'<hr>'+outliner();
   const sc=Pn.scrollTop; Pn.innerHTML=h; Pn.scrollTop=sc;
   Pn.classList.toggle('empty',!list.length&&!toolPanel());
 }
@@ -1629,6 +1634,7 @@ $('#panel').addEventListener('focusin',e=>{ if(e.target.id==='noteTxt') snapshot
 $('#panel').addEventListener('input',e=>{ if(e.target.id!=='noteTxt') return; const n=notes.find(x=>x.id===selNote); if(!n) return; n.text=e.target.value.slice(0,500); renderNotes(); persist(); });
 $('#panel').addEventListener('change',e=>{
   const t=e.target, list=[...sel].map(objById).filter(Boolean);
+  if(t.dataset.scenename){ const sc=scenes.find(x=>x.id===+t.dataset.scenename); if(sc){ sc.name=t.value.trim().slice(0,30)||sc.name; renderScenes(); persist(); } return; }
   if(t.id==='otag'){ snapshot(); let id=+t.value; if(t.value==='new') id=newTag().id; list.forEach(o=>{ if(id) o.tag=id; else delete o.tag; }); return rebuild(); }
   if(t.dataset.tagname){ const tg=tags.find(x=>x.id===+t.dataset.tagname); if(tg){ snapshot(); tg.name=t.value.trim().slice(0,40)||tg.name; rebuild(); } return; }
   if(t.dataset.optn){ const v=parseLen(t.value); if(!(v>0)){ toast('Type a size above zero'); return renderPanel(); } opts[t.dataset.optn]=v; return; }
@@ -1651,6 +1657,8 @@ $('#panel').addEventListener('change',e=>{
 });
 $('#panel').addEventListener('click',e=>{
   const b=e.target.closest('button'), rowEl=e.target.closest('.oi');
+  if(b?.dataset.sceneup){ const sc=scenes.find(x=>x.id===+b.dataset.sceneup); Object.assign(sc,sceneNow()); persist(); return toast(sc.name+' updated to this view'); }
+  if(b?.dataset.scenedel){ scenes=scenes.filter(x=>x.id!==+b.dataset.scenedel); if(activeScene===+b.dataset.scenedel) activeScene=null; renderScenes(); persist(); return renderPanel(); }
   if(b?.dataset.tageye){ const tg=tags.find(x=>x.id===+b.dataset.tageye); snapshot(); tg.hidden=!tg.hidden; if(tg.hidden) objs.forEach(o=>{ if(o.tag===tg.id) sel.delete(o.id); }); return rebuild(); }
   if(b?.dataset.tagdel){ const id=+b.dataset.tagdel; snapshot(); tags=tags.filter(x=>x.id!==id); objs.forEach(o=>{ if(o.tag===id) delete o.tag; }); return rebuild(); }
   if(b?.dataset.eye){ const id=+b.dataset.eye.slice(1); if(b.dataset.eye[0]==='g'){ const g=grpById(id); snapshot(); g.hidden=!g.hidden; if(g.hidden) members(id).forEach(i=>sel.delete(i)); rebuild(); } else { const o=objById(id); setHidden([id],!o.hidden); } return; }
@@ -1689,8 +1697,41 @@ function bounds(){ const b=new THREE.Box3(); meshes.concat(lines).forEach(m=>b.e
 function view(dir){
   const b=bounds(), c=b.getCenter(V3()), r=Math.max(b.getSize(V3()).length()/2,1.5);
   dir=(dir||camera.position.clone().sub(controls.target)).clone().normalize();
-  let dist=r/Math.sin(THREE.MathUtils.degToRad(camera.fov/2)); if(camera.aspect<1) dist/=camera.aspect;
-  camera.position.copy(c).addScaledVector(dir,dist*1.05); controls.target.copy(c); controls.update();
+  let dist=r/Math.sin(THREE.MathUtils.degToRad(persp.fov/2)); if(aspect<1) dist/=aspect;
+  camera.position.copy(c).addScaledVector(dir,dist*1.05); controls.target.copy(c);
+  if(camera===ortho){ setOrthoH(2*dist*1.05*Math.tan(THREE.MathUtils.degToRad(persp.fov/2))); ortho.zoom=1; ortho.updateProjectionMatrix(); }
+  controls.update();
+}
+/* parallel projection */
+function setOrthoH(h){ ortho.left=-h*aspect/2; ortho.right=h*aspect/2; ortho.top=h/2; ortho.bottom=-h/2; ortho.updateProjectionMatrix(); }
+const tanHalf=()=>Math.tan(THREE.MathUtils.degToRad(persp.fov/2));
+function setProjection(par){
+  if(par===(camera===ortho)) return;
+  const t=controls.target.clone(), dir=camera.position.clone().sub(t);
+  if(par){ ortho.position.copy(camera.position); ortho.quaternion.copy(camera.quaternion); ortho.up.copy(camera.up); setOrthoH(2*dir.length()*tanHalf()); ortho.zoom=1; ortho.updateProjectionMatrix(); camera=ortho; }
+  else { const h=(ortho.top-ortho.bottom)/ortho.zoom; persp.position.copy(t).addScaledVector(dir.normalize(),h/(2*tanHalf())); persp.up.copy(ortho.up); camera=persp; }
+  controls.object=camera; camera.updateProjectionMatrix(); controls.update();
+  document.querySelector('[data-v=par]').setAttribute('aria-pressed',par);
+}
+/* scenes: saved camera views */
+let scenes=[], activeScene=null, tween=null;
+function sceneNow(){ const par=camera===ortho, d=camera.position.distanceTo(controls.target); return {p:camera.position.toArray().map(r5),t:controls.target.toArray().map(r5),par,h:r5(par?(ortho.top-ortho.bottom)/ortho.zoom:2*d*tanHalf())}; }
+function renderScenes(){
+  $('#scenes').innerHTML=scenes.map(sc=>`<button data-scene="${sc.id}" aria-pressed="${sc.id===activeScene}">${esc(sc.name)}</button>`).join('')+'<button data-scene="add" title="Save this view as a scene">+ Scene</button>';
+}
+function goScene(sc){
+  activeScene=sc.id; renderScenes(); setProjection(!!sc.par);
+  const p0=camera.position.clone(), t0=controls.target.clone(), p1=V3(...sc.p), t1=V3(...sc.t), h0=camera===ortho?(ortho.top-ortho.bottom)/ortho.zoom:0, start=performance.now(), dur=matchMedia('(prefers-reduced-motion: reduce)').matches?0:450;
+  tween=k=>{ const f=dur?Math.min(1,(k-start)/dur):1, e=f<.5?2*f*f:1-(-2*f+2)**2/2;
+    camera.position.lerpVectors(p0,p1,e); controls.target.lerpVectors(t0,t1,e); if(camera===ortho){ setOrthoH(h0+(sc.h-h0)*e); ortho.zoom=1; ortho.updateProjectionMatrix(); } controls.update(); if(f>=1) tween=null; };
+}
+$('#scenes').addEventListener('click',e=>{ const b=e.target.closest('button'); if(!b) return;
+  if(b.dataset.scene==='add'){ const id=scenes.reduce((m,x)=>Math.max(m,x.id),0)+1; scenes.push({id,name:'Scene '+id,...sceneNow()}); activeScene=id; renderScenes(); persist(); renderPanel(); return toast('Scene '+id+' saved. Rename or update it in the panel.'); }
+  const sc=scenes.find(x=>x.id===+b.dataset.scene); if(sc) goScene(sc); });
+controls.addEventListener('start',()=>{ tween=null; if(activeScene!=null){ activeScene=null; renderScenes(); } });
+function scenesPanel(){
+  if(!scenes.length) return '';
+  return `<h2>Scenes</h2>`+scenes.map(sc=>`<div class="oi"><input data-scenename="${sc.id}" value="${esc(sc.name)}" aria-label="Scene name" style="flex:1;min-width:0;height:32px;border:1px solid transparent;border-radius:6px;background:none;font-size:15px;padding:0 6px"><button class="btn" data-sceneup="${sc.id}" style="min-height:32px" title="Save the current view into this scene">Update</button><button class="eye" data-scenedel="${sc.id}" aria-label="Delete scene ${esc(sc.name)}">✕</button></div>`).join('')+'<hr>';
 }
 const VIEWS={iso:[1,.75,1],top:[0,1,.0001],front:[0,.0001,1],right:[1,.0001,0]};
 const sech=$('#sech');
@@ -1701,11 +1742,11 @@ function toggleSection(){
   if(on){ const b=bounds(); sech.max=Math.max(1,b.max.y+0.1).toFixed(2); if(+sech.value>+sech.max||+sech.value<=0) sech.value=(b.max.y/2).toFixed(2); setSec(); }
 }
 sech.addEventListener('input',setSec);
-$('#views').addEventListener('click',e=>{ const v=e.target.dataset.v; if(!v) return; if(v==='sec') return toggleSection(); view(v==='fit'?null:V3(...VIEWS[v])); });
+$('#views').addEventListener('click',e=>{ const v=e.target.dataset.v; if(!v) return; if(v==='sec') return toggleSection(); if(v==='par') return setProjection(camera!==ortho); view(v==='fit'?null:V3(...VIEWS[v])); });
 
 /* ---------- persistence & IO ---------- */
 const KEY='formwork.model.v1'; let warned=false;
-function persist(){ try{ localStorage.setItem(KEY,JSON.stringify({unit,objs,groups,tags,dims,guides,notes})); }catch{ if(!warned){ warned=true; toast('Model too big to autosave here. Export a project file to keep it.'); } } }
+function persist(){ try{ localStorage.setItem(KEY,JSON.stringify({unit,objs,groups,tags,dims,guides,notes,scenes})); }catch{ if(!warned){ warned=true; toast('Model too big to autosave here. Export a project file to keep it.'); } } }
 function sanitize(d){
   const ok=n=>typeof n==='number'&&isFinite(n), list=Array.isArray(d.objs)?d.objs:[];
   const good=o=>o&&ok(o.x)&&ok(o.y)&&ok(o.z)&&ok(o.h)&&(
@@ -1730,7 +1771,8 @@ function sanitize(d){
   const notes2=(Array.isArray(d.notes)?d.notes:[]).filter(n=>n&&v3(n.a)&&v3(n.b)).map((n,i)=>({id:i+1,a:n.a,b:n.b,text:String(n.text??'').slice(0,500)}));
   const tags2=(Array.isArray(d.tags)?d.tags:[]).filter(t=>t&&ok(t.id)).map(t=>({id:t.id,name:String(t.name||'Tag').slice(0,40),...(t.hidden?{hidden:true}:{})}));
   objs2.forEach(o=>{ if(o.tag!=null&&!tags2.some(t=>t.id===o.tag)) delete o.tag; });
-  return {objs:objs2,groups:gs2,tags:tags2,dims:dims2,guides:guides2,notes:notes2};
+  const scenes2=(Array.isArray(d.scenes)?d.scenes:[]).filter(x=>x&&v3(x.p)&&v3(x.t)&&ok(x.h)).map((x,i)=>({id:i+1,name:String(x.name||'Scene').slice(0,30),p:x.p,t:x.t,par:!!x.par,h:x.h}));
+  return {objs:objs2,groups:gs2,tags:tags2,dims:dims2,guides:guides2,notes:notes2,scenes:scenes2};
 }
 function sample(){ return {groups:[{id:1,name:'Cabin'}],objs:[
   {id:1,type:'box',x:0,y:0,z:0,w:6,d:4,h:3,color:'#e9e6df',mat:'brick',gid:1,name:'Walls'},
@@ -1741,7 +1783,7 @@ function sample(){ return {groups:[{id:1,name:'Cabin'}],objs:[
   {id:6,type:'poly',x:-5,y:0,z:1,h:.5,color:'#7fa36b',name:'Planter',pts:[[-1,-2],[1,-2],[1,0],[0,0],[0,2],[-1,2]]},
   {id:7,type:'cyl',x:-3.4,y:.6,z:-1.2,r:.12,h:2.2,color:'#a0522d',mat:'wood',name:'Leaning pole',q:[0.2588,0,0,0.9659]}
 ]}; }
-function loadModel(d){ const s=sanitize(d); objs=s.objs; groups=s.groups; tags=s.tags; dims=s.dims; guides=s.guides; notes=s.notes; selDim=null; selNote=null; nextId=objs.reduce((m,o)=>Math.max(m,o.id),0)+1; nextGid=groups.reduce((m,g)=>Math.max(m,g.id),0)+1; if(UNITS[d.unit]) unit=d.unit; $('#units').value=unit; sel.clear(); openGroup=null; }
+function loadModel(d){ const s=sanitize(d); objs=s.objs; groups=s.groups; tags=s.tags; dims=s.dims; scenes=s.scenes; activeScene=null; guides=s.guides; notes=s.notes; selDim=null; selNote=null; nextId=objs.reduce((m,o)=>Math.max(m,o.id),0)+1; nextGid=groups.reduce((m,g)=>Math.max(m,g.id),0)+1; if(UNITS[d.unit]) unit=d.unit; $('#units').value=unit; sel.clear(); openGroup=null; }
 let restored=false;
 try{ const d=JSON.parse(localStorage.getItem(KEY)); if(d&&Array.isArray(d.objs)){ loadModel(d); restored=true; } }catch{}
 if(!restored) loadModel(sample());
@@ -1751,7 +1793,7 @@ function exportGroup(){ const g=new THREE.Group(); for(const o of objs){ if(o.ty
 function doExport(f){
   document.querySelectorAll('#fmts button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.f===f));
   try{
-    if(f==='json') io.value=JSON.stringify({app:'formwork',version:6,unit,objs,groups,tags,dims,guides,notes});
+    if(f==='json') io.value=JSON.stringify({app:'formwork',version:7,unit,objs,groups,tags,dims,guides,notes,scenes});
     else if(f==='obj') io.value=new OBJExporter().parse(exportGroup());
     else if(f==='stl') io.value=new STLExporter().parse(exportGroup());
     else new GLTFExporter().parse(exportGroup(),r=>io.value=JSON.stringify(r),err=>io.value='Export failed: '+err,{binary:false});
@@ -1766,14 +1808,14 @@ $('#fmts').onclick=e=>{ const f=e.target.dataset.f; if(f) doExport(f); };
 $('#bCopy').onclick=()=>{ navigator.clipboard.writeText(io.value).then(()=>toast('Copied')).catch(()=>{ io.select(); toast('Press Ctrl+C (or ⌘C) to copy'); }); };
 $('#bLoad').onclick=()=>loadProject(io.value);
 $('#file').onchange=e=>{ const f=e.target.files[0]; if(f) f.text().then(loadProject); e.target.value=''; };
-$('#bNew').onclick=()=>{ cancelTool(); snapshot(); objs=[]; groups=[]; tags=[]; dims=[]; guides=[]; notes=[]; selDim=null; selNote=null; sel.clear(); openGroup=null; rebuild(); view(V3(...VIEWS.iso)); toast('New model. Undo brings the old one back.'); };
+$('#bNew').onclick=()=>{ cancelTool(); snapshot(); scenes=[]; activeScene=null; renderScenes(); objs=[]; groups=[]; tags=[]; dims=[]; guides=[]; notes=[]; selDim=null; selNote=null; sel.clear(); openGroup=null; rebuild(); view(V3(...VIEWS.iso)); toast('New model. Undo brings the old one back.'); };
 $('#units').onchange=e=>{ unit=e.target.value; persist(); renderPanel(); renderDims(); if(secOn()) setSec(); };
 
 /* ---------- start ---------- */
-new ResizeObserver(()=>{ const w=vp.clientWidth,h=vp.clientHeight; if(!w||!h) return; renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix(); }).observe(vp);
-rebuild(false); setTool('select'); view(V3(...VIEWS.iso));
+new ResizeObserver(()=>{ const w=vp.clientWidth,h=vp.clientHeight; if(!w||!h) return; renderer.setSize(w,h,false); aspect=w/h; persp.aspect=aspect; persp.updateProjectionMatrix(); setOrthoH(ortho.top-ortho.bottom); }).observe(vp);
+rebuild(false); setTool('select'); view(V3(...VIEWS.iso)); renderScenes();
 if(!restored) toast('Sample model loaded. Tap New to start from scratch.');
-renderer.setAnimationLoop(()=>{ renderer.render(scene,camera); placeDim(); placeDimLabels(); placeNoteLabels(); });
+renderer.setAnimationLoop(k=>{ if(tween) tween(performance.now()); renderer.render(scene,camera); placeDim(); placeDimLabels(); placeNoteLabels(); });
 }
 </script>
 </body>

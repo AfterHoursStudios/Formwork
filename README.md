@@ -16,6 +16,7 @@ A browser-based 3D modeler in the spirit of SketchUp. It's a single static page 
 - Components: linked copies that update together when one is edited
 - Materials: wood, brick, concrete, tile, grass, brushed metal and glass, at real-world scale
 - Tags (layers) to show and hide sets of objects
+- Saved scenes (camera views) and a parallel-projection toggle for plans and elevations
 - Groups, outliner, hide/show, section cut
 - Typed dimensions in m, cm, mm or ft; snapping and axis locks
 - Undo/redo, autosave in the browser, project import/export, OBJ/STL/glTF export

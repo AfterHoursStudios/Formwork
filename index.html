@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <title>Formwork 3D modeler</title>
-<meta name="claude:search" content="A browser-based 3D modeling app in the spirit of SketchUp. Draw faces, push/pull them into solids, cut holes, combine solids with union, subtract and intersect, draw on any face, tilt objects on any axis, sweep profiles with Follow Me, add chamfers, rounds and screw threads, offset, array, mirror and scale, organise parts into groups in an outliner and slice the model with a section cut. Works with mouse, keyboard shortcuts and touch, with typed dimensions, undo and OBJ, STL and glTF export.">
+<meta name="claude:search" content="A browser-based 3D modeling app in the spirit of SketchUp. Draw faces, push/pull them into solids, paint them with colors or textures like wood, brick and glass, cut holes, combine solids with union, subtract and intersect, draw on any face, tilt objects on any axis, sweep profiles with Follow Me, add chamfers, rounds and screw threads, offset, array, mirror and scale, organise parts into groups in an outliner and slice the model with a section cut. Works with mouse, keyboard shortcuts and touch, with typed dimensions, undo and OBJ, STL and glTF export.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -151,6 +151,7 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {OBJExporter} from 'three/addons/exporters/OBJExporter.js';
 import {STLExporter} from 'three/addons/exporters/STLExporter.js';
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {Brush,Evaluator,ADDITION,SUBTRACTION,INTERSECTION} from 'three-bvh-csg';
 window.__fw=1;
 {
@@ -415,6 +416,43 @@ const world=new THREE.Group(), preview=new THREE.Group(), ctx=new THREE.Group();
 const lineMat=new THREE.LineBasicMaterial({color:0x1b1e22}), selLineMat=new THREE.LineBasicMaterial({color:0x1f6bff});
 const secPlane=new THREE.Plane(V3(0,-1,0),1.5);
 
+/* ---------- materials (textures drawn in the browser, sized in meters) ---------- */
+function rng(seed){ let x=seed>>>0||1; return ()=>((x^=x<<13,x^=x>>>17,x^=x<<5)>>>0)/4294967296; }
+function canvasOf(n,draw){ const c=document.createElement('canvas'); c.width=c.height=n; draw(c.getContext('2d'),n); return c; }
+const MATS={
+  wood:{name:'Wood',size:1,rough:.7,draw:(g,n)=>{ const r=rng(7); g.fillStyle='#b7834f'; g.fillRect(0,0,n,n); for(let y=0;y<n;y++){ const v=Math.sin(y*0.09+Math.sin(y*0.013)*6)*0.5+0.5; g.fillStyle=`rgba(${110+v*30|0},${66+v*20|0},${30},${0.18+0.25*v})`; g.fillRect(0,y,n,1); } for(let i=0;i<260;i++){ g.fillStyle=`rgba(80,45,20,${r()*0.25})`; g.fillRect(r()*n,r()*n,r()*60+20,1); } g.fillStyle='rgba(60,35,15,.5)'; for(const y of [n*0.25,n*0.5,n*0.75,n]) g.fillRect(0,y-1,n,2); }},
+  brick:{name:'Brick',size:0.9,rough:.9,draw:(g,n)=>{ const r=rng(3), rows=12, h=n/rows, w=n/4; g.fillStyle='#c9c2b4'; g.fillRect(0,0,n,n); for(let j=0;j<rows;j++) for(let i=-1;i<5;i++){ const x=i*w+(j%2?w/2:0); const t=r(); g.fillStyle=`rgb(${150+t*50|0},${58+t*25|0},${42+t*18|0})`; g.fillRect(x+3,j*h+3,w-6,h-6); } for(let i=0;i<1500;i++){ g.fillStyle=`rgba(0,0,0,${r()*0.12})`; g.fillRect(r()*n,r()*n,2,2); } }},
+  concrete:{name:'Concrete',size:2,rough:.95,draw:(g,n)=>{ const r=rng(11); g.fillStyle='#a8a8a3'; g.fillRect(0,0,n,n); for(let i=0;i<9000;i++){ const v=r(); g.fillStyle=v>0.5?`rgba(255,255,255,${(v-0.5)*0.18})`:`rgba(0,0,0,${v*0.18})`; g.fillRect(r()*n,r()*n,2,2); } for(let i=0;i<60;i++){ g.fillStyle='rgba(70,70,70,.25)'; g.beginPath(); g.arc(r()*n,r()*n,r()*2+0.6,0,7); g.fill(); } }},
+  tile:{name:'Tile',size:0.6,rough:.35,draw:(g,n)=>{ const r=rng(5); g.fillStyle='#9a978f'; g.fillRect(0,0,n,n); for(let j=0;j<2;j++) for(let i=0;i<2;i++){ const t=r()*12; g.fillStyle=`rgb(${236-t|0},${234-t|0},${228-t|0})`; g.fillRect(i*n/2+3,j*n/2+3,n/2-6,n/2-6); } }},
+  grass:{name:'Grass',size:2,rough:1,draw:(g,n)=>{ const r=rng(9); g.fillStyle='#5f8f3e'; g.fillRect(0,0,n,n); for(let i=0;i<7000;i++){ const t=r(); g.fillStyle=`rgba(${60+t*80|0},${110+t*70|0},${40+t*30|0},.55)`; g.fillRect(r()*n,r()*n,1,3+r()*4); } }},
+  metal:{name:'Brushed metal',size:1,rough:.35,metal:.85,draw:(g,n)=>{ const r=rng(13); g.fillStyle='#b9bec4'; g.fillRect(0,0,n,n); for(let y=0;y<n;y++){ g.fillStyle=`rgba(${r()>0.5?255:0},${r()>0.5?255:0},${r()>0.5?255:0},0)`; g.fillStyle=`rgba(${r()<0.5?60:255},${r()<0.5?60:255},${r()<0.5?60:255},${r()*0.08})`; g.fillRect(0,y,n,1); } }},
+  glass:{name:'Glass',size:1,rough:.05,glass:true,draw:(g,n)=>{ g.fillStyle='#bfe0f2'; g.fillRect(0,0,n,n); const gr=g.createLinearGradient(0,0,n,n); gr.addColorStop(0,'rgba(255,255,255,.5)'); gr.addColorStop(.5,'rgba(255,255,255,0)'); g.fillStyle=gr; g.fillRect(0,0,n,n); }}
+};
+const pmrem=new THREE.PMREMGenerator(renderer), envTex=pmrem.fromScene(new RoomEnvironment(),0.04).texture;
+const matCache={};
+function matInfo(k){
+  if(matCache[k]) return matCache[k]; const M=MATS[k]; if(!M) return null;
+  const c=canvasOf(512,M.draw), tex=new THREE.CanvasTexture(c); tex.colorSpace=THREE.SRGBColorSpace; tex.wrapS=tex.wrapT=THREE.RepeatWrapping; tex.repeat.set(1/M.size,1/M.size); tex.anisotropy=4;
+  const th=canvasOf(64,(g)=>g.drawImage(c,0,0,64,64)).toDataURL('image/jpeg',.8);
+  return matCache[k]={tex,thumb:th,M};
+}
+// box-projected texture coordinates in meters, so textures keep real-world size on any face
+function boxUV(g){
+  const p=g.attributes.position; if(!p) return; if(!g.attributes.normal) g.computeVertexNormals(); const n=g.attributes.normal, uv=new Float32Array(p.count*2);
+  for(let i=0;i<p.count;i++){ const ax=Math.abs(n.getX(i)),ay=Math.abs(n.getY(i)),az=Math.abs(n.getZ(i)); let u,v;
+    if(ax>=ay&&ax>=az){ u=p.getZ(i); v=p.getY(i); } else if(ay>=az){ u=p.getX(i); v=p.getZ(i); } else { u=p.getX(i); v=p.getY(i); }
+    uv[i*2]=u; uv[i*2+1]=v; }
+  g.setAttribute('uv',new THREE.BufferAttribute(uv,2));
+}
+function makeMat(o,s){
+  const base={side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1,emissive:s?0x1f6bff:0,emissiveIntensity:s?.3:0};
+  const mi=o.mat&&matInfo(o.mat);
+  if(!mi) return new THREE.MeshStandardMaterial({...base,color:o.color,roughness:.85});
+  const M=mi.M;
+  if(M.glass) return new THREE.MeshStandardMaterial({...base,color:0xcfe8f5,roughness:.05,metalness:0,transparent:true,opacity:.32,envMap:envTex,envMapIntensity:1.2,depthWrite:false});
+  return new THREE.MeshStandardMaterial({...base,map:mi.tex,color:0xffffff,roughness:M.rough,metalness:M.metal||0,...(M.metal?{envMap:envTex,envMapIntensity:1}:{})});
+}
+
 /* ---------- model ---------- */
 let objs=[], groups=[], dims=[], selDim=null, sel=new Set(), openGroup=null, nextId=1, nextGid=1;
 let meshes=[], lines=[], verts=[], hov=null;
@@ -439,7 +477,7 @@ const gcache=new Map();
 const gkey=o=>o.type==='mesh'?'m'+o.mid:JSON.stringify([o.type,o.w,o.d,o.h<FLAT?0:o.h,o.r,o.seg,o.pts,o.ed,o.th]);
 function cached(o,used){
   const k=gkey(o); let c=gcache.get(k);
-  if(!c){ const g=geomFor(o); c={g,e:o.type==='path'?null:o.type==='mesh'?meshEdges(o.tri):new THREE.EdgesGeometry(g,o.th?80:25)}; gcache.set(k,c); }
+  if(!c){ const g=geomFor(o); if(o.type!=='path') boxUV(g); c={g,e:o.type==='path'?null:o.type==='mesh'?meshEdges(o.tri):new THREE.EdgesGeometry(g,o.th?80:25)}; gcache.set(k,c); }
   used.add(k); return c;
 }
 function vertsOf(o){
@@ -464,8 +502,8 @@ function rebuild(save=true,panel=true){
     if(o.type==='path'){
       m=new THREE.Line(c.g,new THREE.LineBasicMaterial({color:s?0x1f6bff:0x6b2fb3})); lines.push(m);
     } else {
-      const mat=new THREE.MeshStandardMaterial({color:o.color,roughness:.85,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1,emissive:s?0x1f6bff:0,emissiveIntensity:s?.3:0});
-      m=new THREE.Mesh(c.g,mat); m.castShadow=o.h>=FLAT; m.receiveShadow=true;
+      const mat=makeMat(o,s);
+      m=new THREE.Mesh(c.g,mat); m.castShadow=o.h>=FLAT&&o.mat!=='glass'; m.receiveShadow=true;
       m.add(new THREE.LineSegments(c.e,s?selLineMat:lineMat)); meshes.push(m);
     }
     m.position.copy(P(o)).add(lift); m.quaternion.copy(q); m.userData.id=o.id; world.add(m);
@@ -598,7 +636,7 @@ const HINTS={
  rotate:'Click an object, then swing it · Chips or arrow keys pick the axis: Blue turns, Red and Green tilt · Type an angle + Enter',
  chamfer:'Set chamfer or round and the size in the panel · Click a solid for all its edges, or hover one edge until it lights up and click it',
  thread:'Set pitch and depth in the panel, then click a cylinder · Subtract a threaded cylinder from a solid to tap a hole',
- paint:'Pick a color in the panel, then click objects',
+ paint:'Pick a color or a material (wood, brick, glass…) in the panel, then click objects',
  tape:'Click two points to measure the distance between them',
  dim:'Click two points, then move out and click to place the dimension · Type an offset + Enter · Click a label to select it, Delete removes it',
  erase:'Click objects to delete them · With a mouse, drag across several',
@@ -718,7 +756,8 @@ function clickSelect(shift){
   }
   rebuild(false);
 }
-function paintClick(){ const h=pickAny(); if(!h) return; snapshot(); idsFor(objById(h.object.userData.id)).forEach(i=>objById(i).color=opts.paint); rebuild(); }
+function applyPaint(o,v){ if(v.startsWith('mat:')) o.mat=v.slice(4); else { o.color=v; delete o.mat; } }
+function paintClick(){ const h=pickAny(); if(!h) return; snapshot(); idsFor(objById(h.object.userData.id)).forEach(i=>applyPaint(objById(i),opts.paint)); rebuild(); }
 function removeHit(){ const h=pickAny(); if(!h) return false; const ids=new Set(idsFor(objById(h.object.userData.id))); objs=objs.filter(o=>!ids.has(o.id)); prune(); return true; }
 function eraseHover(){ if(removeHit()){ T.n++; rebuild(false,false); } }
 function eraseClick(){ if(!pickAny()) return; snapshot(); removeHit(); rebuild(); }
@@ -1457,7 +1496,7 @@ addEventListener('keydown',e=>{
 
 /* ---------- panel ---------- */
 const PAL=['#e9e6df','#ffffff','#d9c5a0','#c9b79c','#b5651d','#a0522d','#8d99ae','#5c6b73','#2b2d42','#7fa36b','#4f7942','#9fc5e8','#3d6fb6','#e07a5f','#f2cc8f','#ffd84a'];
-const sw=(cur,ctx)=>`<div class="sw" data-sw="${ctx}">${PAL.map(c=>`<button data-c="${c}" style="background:${c}" aria-label="Color ${c}" aria-pressed="${c===cur}"></button>`).join('')}</div>`;
+const sw=(cur,ctx)=>`<div class="sw" data-sw="${ctx}">${PAL.map(c=>`<button data-c="${c}" style="background:${c}" aria-label="Color ${c}" aria-pressed="${c===cur}"></button>`).join('')}</div><div class="sw" data-sw="${ctx}">${Object.keys(MATS).map(k=>`<button data-m="${k}" title="${MATS[k].name}" style="background:url(${matInfo(k).thumb}) center/cover" aria-label="${MATS[k].name}" aria-pressed="${cur==='mat:'+k}"></button>`).join('')}</div>`;
 const segc=(key,items)=>`<div class="seg">${items.map(([v,l])=>`<button data-opt="${key}" data-v="${v}" aria-pressed="${opts[key]===v}">${l}</button>`).join('')}</div>`;
 const inp=(id,label,value,attr='')=>`<div class="row"><label for="${id}">${label}</label><input id="${id}" ${attr} inputmode="decimal" value="${value}"></div>`;
 const KEYS=[['Space','Select'],['L','Line'],['A','Arc'],['R','Rectangle'],['C','Circle'],['P','Push/Pull'],['F','Offset'],['W','Follow Me'],['M','Move'],['Q','Rotate'],['K','Chamfer'],['J','Thread'],['B','Paint'],['T','Tape'],['D','Dimension'],['E','Eraser'],['O','Orbit'],['G / Shift+G','Group / ungroup'],['Ctrl+Shift+C','Make component'],['H / Shift+H','Hide / show all'],['X','Section cut'],['Shift+Z','Fit view'],['Ctrl+Z','Undo'],['↑ → ←','Axis lock']];
@@ -1469,7 +1508,7 @@ function val(o,k){
   return num(o[k]);
 }
 function toolPanel(){
-  if(tool==='paint') return `<h2>Paint bucket</h2><p class="muted">Pick a color, then click objects.</p>${sw(opts.paint,'paint')}<div class="row"><label for="pc">Custom</label><input type="color" id="pc" value="${opts.paint}"></div>`;
+  if(tool==='paint') return `<h2>Paint bucket</h2><p class="muted">Pick a color or a material, then click objects.</p>${sw(opts.paint,'paint')}<div class="row"><label for="pc">Custom</label><input type="color" id="pc" value="${opts.paint.startsWith('#')?opts.paint:'#c9b79c'}"></div>`;
   if(tool==='follow') return `<h2>Follow Me</h2><p class="muted">Draw the profile as a flat face, on the ground or on a wall facing you: its left edge sits on the path, right points outward, up is height. ${T.prof?'<b>Profile chosen</b> · now click the path.':'Click the profile first.'}</p><h3>Profile goes</h3>${segc('fside',[['out','Outside path'],['in','Inside path']])}<h3>Profile sits</h3>${segc('falign',[['above','On top of path'],['below','Hangs below path']])}`;
   if(tool==='chamfer') return `<h2>Chamfer & round</h2>${segc('chk',[['ch','Chamfer'],['rd','Round']])}${inp('o_chs',opts.chk==='rd'?'Radius':'Size',num(opts.chs),'data-optn="chs"')}<h3>Apply to</h3>${segc('chm',[['obj','Whole object'],['edge','One edge']])}${opts.chm==='obj'?`<h3>Edges</h3>${segc('che',[['v','Side edges'],['tb','Both ends'],['all','All']])}<p class="muted">Click a box, cylinder or pulled shape. Applying again replaces the old edge. Cut or joined solids always use one edge at a time.</p>`:'<p class="muted">Hover an edge until it lights up orange, then click. Works on any solid, including cut and joined ones. Inside corners get filled, and round rims (hole edges, cylinder tops, the base of a post) are done all the way round in one click.</p>'}`;
   if(tool==='thread') return `<h2>Thread</h2><p class="muted">Then click a cylinder. Its radius is the outside of the thread.</p>${inp('o_thp','Pitch',num(opts.thp),'data-optn="thp"')}${inp('o_thd','Depth',num(opts.thd),'data-optn="thd"')}<h3>Hand</h3>${segc('thh',[['R','Right-hand'],['L','Left-hand']])}`;
@@ -1505,7 +1544,7 @@ function renderPanel(){
     if(o.th) F.push(['th.p','Pitch'],['th.d','Thread depth']);
     h+=`<h2>${esc(nameOf(o))}</h2><div class="row"><label for="oname">Name</label><input id="oname" value="${esc(o.name||'')}" placeholder="${esc(nameOf(o))}"></div><p class="muted">Sizes in ${UNITS[unit].s} · type a value and press Enter${o.type==='mesh'?' · height '+fmt(o.h):''}</p>`
      +F.map(([k,l])=>inp('f_'+k.replace('.','_'),l,val(o,k),`data-k="${k}"`)).join('')
-     +(o.type==='path'?'':sw(o.color,'obj')+`<div class="row"><label for="oc">Custom color</label><input type="color" id="oc" value="${o.color}"></div>`)
+     +(o.type==='path'?'':sw(o.mat?'mat:'+o.mat:o.color,'obj')+`<div class="row"><label for="oc">Custom color</label><input type="color" id="oc" value="${o.color}"></div>`)
      +`<div class="acts">${o.h<FLAT&&o.type!=='path'?'<button class="btn pri" data-a="push">Push/Pull</button>':''}${o.ed?'<button class="btn" data-a="noed">Remove edge</button>':''}${o.th?`<button class="btn" data-a="hand">${o.th.hand==='L'?'Left':'Right'}-hand ⇄</button><button class="btn" data-a="noth">Remove thread</button>`:''}<button class="btn" data-a="group">Make group</button><button class="btn" data-a="comp">Make component</button><button class="btn" data-a="hide">Hide</button></div>`+xf+`<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
   } else if(list.length>1){
     const ns=list.filter(isSolid).length;
@@ -1534,13 +1573,13 @@ $('#panel').addEventListener('change',e=>{
     else if(k==='th.p') o.th.p=Math.max(MIN,Math.abs(v)); else if(k==='th.d') o.th.d=Math.min(Math.abs(v),o.r*0.45);
     else if(k==='w'||k==='d'||k==='r') o[k]=Math.max(MIN,Math.abs(v)); else o[k]=v;
     rebuild();
-  } else if(t.id==='oc'){ snapshot(); list.forEach(o=>o.color=t.value); rebuild(); }
+  } else if(t.id==='oc'){ snapshot(); list.forEach(o=>applyPaint(o,t.value)); rebuild(); }
   else if(t.id==='pc'){ opts.paint=t.value; renderPanel(); }
 });
 $('#panel').addEventListener('click',e=>{
   const b=e.target.closest('button'), rowEl=e.target.closest('.oi');
   if(b?.dataset.eye){ const id=+b.dataset.eye.slice(1); if(b.dataset.eye[0]==='g'){ const g=grpById(id); snapshot(); g.hidden=!g.hidden; if(g.hidden) members(id).forEach(i=>sel.delete(i)); rebuild(); } else { const o=objById(id); setHidden([id],!o.hidden); } return; }
-  if(b?.dataset.c){ if(b.closest('[data-sw=paint]')){ opts.paint=b.dataset.c; renderPanel(); } else { snapshot(); [...sel].map(objById).forEach(o=>o&&(o.color=b.dataset.c)); rebuild(); } return; }
+  if(b?.dataset.c||b?.dataset.m){ const v=b.dataset.c||'mat:'+b.dataset.m; if(b.closest('[data-sw=paint]')){ opts.paint=v; renderPanel(); } else { snapshot(); [...sel].map(objById).forEach(o=>o&&applyPaint(o,v)); rebuild(); } return; }
   if(b?.dataset.opt){ opts[b.dataset.opt]=b.dataset.v; renderPanel(); return; }
   if(b&&'lock' in b.dataset){ setLock(b.dataset.lock); renderPanel(); return; }
   if(b?.dataset.a) return act(b.dataset.a);
@@ -1603,19 +1642,20 @@ function sanitize(d){
     if(q.th&&!(ok(q.th.p)&&ok(q.th.d))) delete q.th;
     if(q.gid&&!gs2.some(g=>g.id===q.gid)) delete q.gid;
     if(q.ci!=null&&!ok(q.ci)) delete q.ci;
+    if(q.mat!=null&&!MATS[q.mat]) delete q.mat;
     if(q.host) q.host=idMap.get(q.host); if(!q.host) delete q.host;
     return q; });
   const dims2=(Array.isArray(d.dims)?d.dims:[]).filter(x=>x&&[x.a,x.b,x.o].every(v=>Array.isArray(v)&&v.length===3&&v.every(ok))).map((x,i)=>({id:i+1,a:x.a,b:x.b,o:x.o}));
   return {objs:objs2,groups:gs2,dims:dims2};
 }
 function sample(){ return {groups:[{id:1,name:'Cabin'}],objs:[
-  {id:1,type:'box',x:0,y:0,z:0,w:6,d:4,h:3,color:'#e9e6df',gid:1,name:'Walls'},
+  {id:1,type:'box',x:0,y:0,z:0,w:6,d:4,h:3,color:'#e9e6df',mat:'brick',gid:1,name:'Walls'},
   {id:2,type:'box',x:0,y:3,z:0,w:6.6,d:4.6,h:.25,color:'#5c6b73',gid:1,name:'Roof slab',ed:{k:'ch',s:.08,e:'tb'}},
-  {id:3,type:'box',x:0,y:0,z:4.5,w:1.4,d:5,h:0,color:'#c9b79c',name:'Path'},
+  {id:3,type:'box',x:0,y:0,z:4.5,w:1.4,d:5,h:0,color:'#c9b79c',mat:'concrete',name:'Path'},
   {id:4,type:'cyl',x:5.2,y:0,z:-.5,r:.9,h:2.4,color:'#9fc5e8',name:'Water tank',ed:{k:'rd',s:.15,e:'tb'}},
   {id:5,type:'cyl',x:5.2,y:2.4,z:-.5,r:.25,h:.5,color:'#8d99ae',name:'Threaded cap',th:{p:.08,d:.04,hand:'R'}},
   {id:6,type:'poly',x:-5,y:0,z:1,h:.5,color:'#7fa36b',name:'Planter',pts:[[-1,-2],[1,-2],[1,0],[0,0],[0,2],[-1,2]]},
-  {id:7,type:'cyl',x:-3.4,y:.6,z:-1.2,r:.12,h:2.2,color:'#a0522d',name:'Leaning pole',q:[0.2588,0,0,0.9659]}
+  {id:7,type:'cyl',x:-3.4,y:.6,z:-1.2,r:.12,h:2.2,color:'#a0522d',mat:'wood',name:'Leaning pole',q:[0.2588,0,0,0.9659]}
 ]}; }
 function loadModel(d){ const s=sanitize(d); objs=s.objs; groups=s.groups; dims=s.dims; selDim=null; nextId=objs.reduce((m,o)=>Math.max(m,o.id),0)+1; nextGid=groups.reduce((m,g)=>Math.max(m,g.id),0)+1; if(UNITS[d.unit]) unit=d.unit; $('#units').value=unit; sel.clear(); openGroup=null; }
 let restored=false;
@@ -1623,7 +1663,7 @@ try{ const d=JSON.parse(localStorage.getItem(KEY)); if(d&&Array.isArray(d.objs))
 if(!restored) loadModel(sample());
 
 const dlg=$('#dlg'), io=$('#io');
-function exportGroup(){ const g=new THREE.Group(); for(const o of objs){ if(o.type==='path') continue; const m=new THREE.Mesh(geomFor(o),new THREE.MeshStandardMaterial({color:o.color})); m.position.copy(P(o)); m.quaternion.copy(Q(o)); m.name=nameOf(o); g.add(m);} g.updateMatrixWorld(true); return g; }
+function exportGroup(){ const g=new THREE.Group(); for(const o of objs){ if(o.type==='path') continue; const g=geomFor(o); boxUV(g); const m=new THREE.Mesh(g,makeMat(o,false)); m.position.copy(P(o)); m.quaternion.copy(Q(o)); m.name=nameOf(o); g.add(m);} g.updateMatrixWorld(true); return g; }
 function doExport(f){
   document.querySelectorAll('#fmts button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.f===f));
   try{

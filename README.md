@@ -13,6 +13,7 @@ A browser-based 3D modeler in the spirit of SketchUp. It's a single static page 
 - Screw threads on cylinders (subtract one from a solid to tap a hole)
 - Saved dimension labels that follow the unit setting
 - Components: linked copies that update together when one is edited
+- Materials: wood, brick, concrete, tile, grass, brushed metal and glass, at real-world scale
 - Groups, outliner, hide/show, section cut
 - Typed dimensions in m, cm, mm or ft; snapping and axis locks
 - Undo/redo, autosave in the browser, project import/export, OBJ/STL/glTF export

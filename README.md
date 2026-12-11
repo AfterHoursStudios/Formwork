@@ -4,6 +4,7 @@ A browser-based 3D modeler in the spirit of SketchUp. It's a single static page 
 
 ## Features
 
+- Units: meters, centimeters, millimeters, decimal inches, fractional inches (type 3/16, 1 3/16 or 1-3/16") and feet; any value can carry its own unit, like 5mm or 1' 6"
 - Draw rectangles, circles, polygons, arcs and open paths on the ground or on any face
 - Push/Pull faces, including faces of cut, joined or swept solids
 - Cut windows, doors and holes by pushing a shape into a solid

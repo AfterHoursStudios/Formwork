@@ -45,7 +45,7 @@ nav{background:var(--bar);display:flex;gap:2px;padding:0 6px 6px;overflow-x:auto
   <button class="hb" id="bOL" aria-pressed="false">Outliner</button>
   <button class="hb" id="bImg">Save image</button>
   <span class="sp"></span>
-  <label>Units <select id="units"><option value="m">Meters</option><option value="cm">Centimeters</option><option value="mm">Millimeters</option><option value="ft">Feet</option></select></label>
+  <label>Units <select id="units"><option value="m">Meters</option><option value="cm">Centimeters</option><option value="mm">Millimeters</option><option value="in">Inches (decimal)</option><option value="fin">Inches (fractions)</option><option value="ft">Feet</option></select></label>
   <label><input type="checkbox" id="gsnap" checked> Snap</label>
 </header>
 <nav id="tools" aria-label="Tools"></nav>
@@ -4171,7 +4171,7 @@ import {Brush,Evaluator,ADDITION,SUBTRACTION,INTERSECTION} from 'three-bvh-csg';
 window.__fw=1;
 {
 /*GEO-START*/
-const PI=Math.PI, FLAT=0.002, MIN=0.001;
+const PI=Math.PI, FLAT=0.0001, MIN=0.00001;
 const AXY=new THREE.Vector3(0,1,0);
 const readyEdges=new Map(); // edges worked out in the background worker, by mesh id
 const r4=v=>Math.round(v*1e4)/1e4, r5=v=>Math.round(v*1e5)/1e5;
@@ -4376,18 +4376,30 @@ function meshEdges(tri,deg=25){
 const $=s=>document.querySelector(s);
 const vp=$('#vp'), vcb=$('#vcb'), gsnap=$('#gsnap');
 const DEF='#e9e6df';
-const UNITS={m:{f:1,s:'m',step:0.1,dp:2},cm:{f:100,s:'cm',step:0.01,dp:1},mm:{f:1000,s:'mm',step:0.001,dp:1},ft:{f:3.28084,s:'ft',step:0.0762,dp:2}};
+const UNITS={m:{f:1,s:'m',step:0.1,dp:2},cm:{f:100,s:'cm',step:0.01,dp:1},mm:{f:1000,s:'mm',step:0.001,dp:1},in:{f:1/0.0254,s:'in',step:0.0254/16,dp:4},fin:{f:1/0.0254,s:'in',step:0.0254/16,dp:3},ft:{f:3.28084,s:'ft',step:0.0762,dp:2}};
 let unit='m';
-const fmt=v=>(v*UNITS[unit].f).toFixed(UNITS[unit].dp)+' '+UNITS[unit].s;
-const num=v=>+(v*UNITS[unit].f).toFixed(4);
+/* inches as whole and fraction, to the nearest 1/64; falls back to decimals when the value is between 64ths */
+function fracIn(m){
+  const x=m/0.0254, sg=x<0?'-':'', a=Math.abs(x); let w=Math.floor(a+1e-9), n=Math.round((a-w)*64);
+  if(n===64){w++;n=0;}
+  if(Math.abs(a-(w+n/64))>0.0005) return sg+a.toFixed(4).replace(/0+$/,'').replace(/\.$/,'');
+  let d=64; while(n&&n%2===0){n/=2;d/=2;}
+  return sg+(n?(w?w+' ':'')+n+'/'+d:String(w));
+}
+const fmt=v=>unit==='fin'?fracIn(v)+'"':(v*UNITS[unit].f).toFixed(UNITS[unit].dp)+' '+UNITS[unit].s;
+const num=v=>unit==='fin'?fracIn(v):+(v*UNITS[unit].f).toFixed(unit==='in'?5:4);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function parseLen(str){
   str=String(str).trim().toLowerCase(); if(!str) return NaN;
-  let m=str.match(/^(\d*\.?\d+)\s*'\s*(?:(\d*\.?\d+)\s*"?)?$/);
-  if(m) return (+m[1]*12+(+m[2]||0))*0.0254;
-  m=str.match(/^(-?\d*\.?\d+)\s*(mm|cm|m|ft|in|"|')?$/);
+  str=str.replace(/[″“”]/g,'"').replace(/[′‘’]/g,"'").replace(/\s*(inches|inch)$/,'in').replace(/\s*(feet|foot)$/,'ft');
+  const N=String.raw`\d+(?:\.\d+)?(?:[\s-]+\d+\/\d+)?|\d+\/\d+|\.\d+`;
+  const val=t=>{ t=t.trim(); let q=t.match(/^(\d+)[\s-]+(\d+)\/(\d+)$/); if(q) return +q[1]+q[2]/q[3]; q=t.match(/^(\d+)\/(\d+)$/); if(q) return q[1]/q[2]; return +t; };
+  let m=str.match(new RegExp(`^(${N})\\s*(?:'|ft)\\s*-?\\s*(?:(${N})\\s*(?:"|in)?)?$`));
+  if(m) return (val(m[1])*12+(m[2]?val(m[2]):0))*0.0254;
+  m=str.match(new RegExp(`^(-?)(${N})\\s*(mm|cm|m|ft|in|"|')?$`));
   if(!m) return NaN;
-  const n=+m[1],u=m[2];
+  const n=(m[1]?-1:1)*val(m[2]),u=m[3];
+  if(!isFinite(n)) return NaN;
   if(u==='mm')return n/1000; if(u==='cm')return n/100; if(u==='m')return n;
   if(u==='ft'||u==="'")return n*0.3048; if(u==='in'||u==='"')return n*0.0254;
   return n/UNITS[unit].f;
@@ -4521,7 +4533,7 @@ function rebuild(save=true,panel=true){
   world.clear(); meshes=[]; lines=[]; verts=[];
   for(const o of objs){
     if(hidden(o)) continue;
-    const c=cached(o,used), s=sel.has(o.id), q=Q(o), lift=o.h<FLAT?AXL(o,YL).multiplyScalar(0.001):V3();
+    const c=cached(o,used), s=sel.has(o.id), q=Q(o), lift=o.h<FLAT?AXL(o,YL).multiplyScalar(Math.max(2e-6,Math.min(0.001,(o.type==='cyl'?o.r:o.type==='box'?Math.min(o.w,o.d):1)*0.01))):V3();
     let m;
     if(o.type==='path'){
       m=new THREE.Line(c.g,new THREE.LineBasicMaterial({color:s?0x1f6bff:0x6b2fb3})); lines.push(m);
@@ -4672,7 +4684,7 @@ const HINTS={
  erase:'Click objects to delete them · With a mouse, drag across several',
  orbit:'Drag to orbit · Right-drag or two fingers to pan · Scroll or pinch to zoom'
 };
-const VL={line:'Length',arc:'Bulge',rect:'Dimensions',circle:'Radius',push:'Distance',offset:'Distance',move:'Distance',rotate:'Angle',scale:'Scale',tape:'Length',dim:'Offset'};
+const VL={line:'Length',arc:'Bulge',rect:'Dimensions',circle:'Radius (or d…)',push:'Distance',offset:'Distance',move:'Distance',rotate:'Angle',scale:'Scale',tape:'Length',dim:'Offset'};
 let tool='select', T={phase:0}, axisLock='', copyMode=false;
 const opts={ths:'mc',thz:14,thset:true,tapeLeave:'pt',showGuides:true,paint:'#c9b79c',fside:'out',falign:'above',chk:'ch',chs:0.05,che:'all',chm:'obj',thp:0.1,thd:0.06,thh:'R'};
 
@@ -5057,8 +5069,8 @@ function commitPush(){
   }
   const o=objById(T.id), host=T.orig.host&&objById(T.orig.host);
   if(host&&isSolid(host)&&T.orig.h<FLAT&&T.s<0){
-    const cut={...clone(o),h:o.h+0.002}, Yw=AXL(o,YL), base=P(o);
-    if(vertsOf(host).some(v=>Math.abs(v.p.clone().sub(base).dot(Yw))<1e-3)){ setP(cut,base.addScaledVector(Yw,-0.002)); cut.h+=0.002; }
+    const ov=Math.max(1e-5,Math.min(0.002,o.h*0.1)), cut={...clone(o),h:o.h+ov}, Yw=AXL(o,YL), base=P(o);
+    if(vertsOf(host).some(v=>Math.abs(v.p.clone().sub(base).dot(Yw))<ov/2)){ setP(cut,base.addScaledVector(Yw,-ov)); cut.h+=ov; }
     const st=T; T={phase:0}; clearPreview(); showSnap(null); showTip(null);
     busy(async()=>{
       const m=meshFrom(await csgRun(worldGeom(host),[worldGeom(cut)],'sub'));
@@ -5650,7 +5662,9 @@ function applyVCB(str){
     else if(lastOp?.k==='rot'){ snapshot(); applyRot(lastOp.orig,lastOp.pv,lastOp.axis,lastOp.sign*deg*PI/180); rebuild(); }
     return;
   }
-  const v=str.split(/[,;]/).map(s=>s.trim()).filter(Boolean).map(parseLen);
+  let half=false;
+  if(tool==='circle'){ const dm=str.match(/^\s*(?:⌀|ø|dia|d)\s*(.+)$/i)||str.match(/^(.+?)\s*(?:⌀|ø|dia|d)\s*$/i); if(dm){ str=dm[1]; half=true; } }
+  const v=str.split(/[,;]/).map(s=>s.trim()).filter(Boolean).map(parseLen).map(n=>half?n/2:n);
   if(!v.length||v.some(n=>!isFinite(n))) return toast('Couldn’t read that value');
   const a=Math.abs(v[0]);
   switch(tool){
@@ -5719,7 +5733,7 @@ const deg=r=>+((r*180/PI)%360).toFixed(2);
 function val(o,k){
   if(k==='op') return Math.round((o.op??1)*100);
   if(k==='rx') return deg(eul(o).x); if(k==='ry') return deg(eul(o).y); if(k==='rz') return deg(eul(o).z);
-  if(k==='zz') return num(-o.z); if(k==='seg') return o.seg||48; if(k==='ed.s') return num(o.ed.s); if(k==='th.p') return num(o.th.p); if(k==='th.d') return num(o.th.d);
+  if(k==='dia') return num(2*o.r); if(k==='zz') return num(-o.z); if(k==='seg') return o.seg||48; if(k==='ed.s') return num(o.ed.s); if(k==='th.p') return num(o.th.p); if(k==='th.d') return num(o.th.d);
   return num(o[k]);
 }
 /* area and volume */
@@ -5734,7 +5748,7 @@ function measure(o){
   if(measCache.size>500) measCache.clear(); measCache.set(k,r); return r;
 }
 function fmtA(a){ const u=UNITS[unit]; return (a*u.f*u.f).toLocaleString(undefined,{maximumFractionDigits:u.dp})+' '+u.s+'²'; }
-function fmtV(v){ const u=UNITS[unit]; let t=(v*u.f**3).toLocaleString(undefined,{maximumFractionDigits:u.dp})+' '+u.s+'³'; if(unit!=='ft') t+=` (${(v*1000).toLocaleString(undefined,{maximumFractionDigits:v*1000<10?2:0})} L)`; return t; }
+function fmtV(v){ const u=UNITS[unit]; let t=(v*u.f**3).toLocaleString(undefined,{maximumFractionDigits:u.dp})+' '+u.s+'³'; if(!['ft','in','fin'].includes(unit)) t+=` (${(v*1000).toLocaleString(undefined,{maximumFractionDigits:v*1000<10?2:0})} L)`; return t; }
 function measureLine(list){
   const items=list.filter(o=>o.type!=='path'); if(!items.length) return '';
   const ms=items.map(measure), solids=ms.filter(m=>!m.flat), flats=ms.filter(m=>m.flat), parts=[];
@@ -5787,12 +5801,12 @@ function renderPanel(){
     const o=list[0], F=[];
     if(o.type==='box') F.push(['w','Width'],['d','Depth']);
     if(o.type==='img') F.push(['w','Real width'],['op','Opacity %']);
-    if(o.type==='cyl') F.push(['r','Radius'],['seg','Sides']);
+    if(o.type==='cyl') F.push(['r','Radius'],['dia','Diameter'],['seg','Sides']);
     if(o.type!=='path'&&o.type!=='mesh') F.push(['h','Height']);
     F.push(['x','X'],['zz','Y'],['y','Elevation'],['ry','Turn (blue) °'],['rx','Tilt (red) °'],['rz','Tilt (green) °']);
     if(o.ed) F.push(['ed.s',o.ed.k==='rd'?'Round size':'Chamfer']);
     if(o.th) F.push(['th.p','Pitch'],['th.d','Thread depth']);
-    h+=`<h2>${esc(nameOf(o))}</h2><div class="row"><label for="oname">Name</label><input id="oname" value="${esc(o.name||'')}" placeholder="${esc(nameOf(o))}"></div><!--TAG--><p class="muted">Sizes in ${UNITS[unit].s} · type a value and press Enter${o.type==='mesh'?' · height '+fmt(o.h):''}</p>`
+    h+=`<h2>${esc(nameOf(o))}</h2><div class="row"><label for="oname">Name</label><input id="oname" value="${esc(o.name||'')}" placeholder="${esc(nameOf(o))}"></div><!--TAG--><p class="muted">Sizes in ${unit==='fin'?'inches (fractions like 1 3/16 work)':unit==='in'?'inches':UNITS[unit].s} · type a value and press Enter${o.type==='mesh'?' · height '+fmt(o.h):''}</p>`
      +F.map(([k,l])=>inp('f_'+k.replace('.','_'),l,val(o,k),`data-k="${k}"`)).join('')
      +(o.type==='path'||o.type==='img'?'':sw(o.mat?'mat:'+o.mat:o.color,'obj')+`<div class="row"><label for="oc">Custom color</label><input type="color" id="oc" value="${o.color}"></div>`)
      +`<div class="acts">${o.h<FLAT&&o.type!=='path'?'<button class="btn pri" data-a="push">Push/Pull</button>':''}${o.ed?'<button class="btn" data-a="noed">Remove edge</button>':''}${o.th?`<button class="btn" data-a="hand">${o.th.hand==='L'?'Left':'Right'}-hand ⇄</button><button class="btn" data-a="noth">Remove thread</button>`:''}<button class="btn" data-a="group">Make group</button><button class="btn" data-a="comp">Make component</button><button class="btn" data-a="hide">Hide</button></div>`+xf+`<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
@@ -5834,7 +5848,7 @@ $('#panel').addEventListener('change',e=>{
     else if(k==='ed.s') o.ed.s=Math.max(MIN,Math.abs(v));
     else if(k==='th.p'){ o.th.p=Math.max(MIN,Math.abs(v)); delete o.th.std; } else if(k==='th.d'){ o.th.d=Math.min(Math.abs(v),o.r*0.45); delete o.th.std; }
     else if(k==='w'&&o.type==='img'){ const ar=o.d/o.w; o.w=Math.max(MIN,Math.abs(v)); o.d=o.w*ar; }
-    else if(k==='w'||k==='d'||k==='r') o[k]=Math.max(MIN,Math.abs(v)); else o[k]=v;
+    else if(k==='dia') o.r=Math.max(MIN,Math.abs(v)/2); else if(k==='w'||k==='d'||k==='r') o[k]=Math.max(MIN,Math.abs(v)); else o[k]=v;
     rebuild();
   } else if(t.id==='oc'){ snapshot(); list.forEach(o=>applyPaint(o,t.value)); rebuild(); }
   else if(t.id==='pc'){ opts.paint=t.value; renderPanel(); }

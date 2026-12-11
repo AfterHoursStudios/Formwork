@@ -62,6 +62,8 @@ main{flex:1;position:relative;display:flex;min-height:0}
 #secbox{position:absolute;left:10px;bottom:10px;background:color-mix(in srgb,var(--card) 92%,transparent);box-shadow:0 1px 4px #0003;border-radius:10px;padding:8px 12px;display:none;align-items:center;gap:10px;font-size:13px;font-weight:600}
 #secbox input{width:min(220px,40vw);accent-color:#d23b2e}
 #toast{position:absolute;left:50%;top:12px;transform:translateX(-50%);background:#15181c;color:#fff;padding:8px 14px;border-radius:8px;font-size:13px;display:none;max-width:90%;text-align:center;z-index:2}
+#vp .dlab{position:absolute;transform:translate(-50%,-50%);background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:1px 7px;font-size:12px;font-weight:700;white-space:nowrap;cursor:pointer;user-select:none;box-shadow:0 1px 3px #0002}
+#vp .dlab.on{background:#1f6bff;color:#fff;border-color:#1f6bff}
 #busy{position:absolute;inset:0;display:none;place-items:center;background:#0003;font-weight:700;color:#fff;z-index:3}
 aside{width:300px;background:var(--card);border-left:1px solid var(--line);overflow-y:auto;padding:14px}
 aside h2{font-size:16px;margin:0 0 8px}
@@ -414,14 +416,14 @@ const lineMat=new THREE.LineBasicMaterial({color:0x1b1e22}), selLineMat=new THRE
 const secPlane=new THREE.Plane(V3(0,-1,0),1.5);
 
 /* ---------- model ---------- */
-let objs=[], groups=[], sel=new Set(), openGroup=null, nextId=1, nextGid=1;
+let objs=[], groups=[], dims=[], selDim=null, sel=new Set(), openGroup=null, nextId=1, nextGid=1;
 let meshes=[], lines=[], verts=[], hov=null;
 let undoStack=[], redoStack=[], lastOp=null;
 const objById=id=>objs.find(o=>o.id===id);
 const grpById=id=>groups.find(g=>g.id===id);
 const clone=o=>JSON.parse(JSON.stringify(o));
-const getState=()=>JSON.stringify({objs,groups});
-function setState(s){ const d=JSON.parse(s); objs=d.objs; groups=d.groups||[]; prune(); }
+const getState=()=>JSON.stringify({objs,groups,dims});
+function setState(s){ const d=JSON.parse(s); objs=d.objs; groups=d.groups||[]; dims=d.dims||[]; if(!dims.some(x=>x.id===selDim)) selDim=null; prune(); }
 function snapshot(){ undoStack.push(getState()); if(undoStack.length>60) undoStack.shift(); redoStack.length=0; }
 function undo(){ if(T.phase) return cancelTool(); if(!undoStack.length) return toast('Nothing to undo'); redoStack.push(getState()); setState(undoStack.pop()); lastOp=null; rebuild(); }
 function redo(){ if(!redoStack.length) return toast('Nothing to redo'); undoStack.push(getState()); setState(redoStack.pop()); lastOp=null; rebuild(); }
@@ -472,6 +474,7 @@ function rebuild(save=true,panel=true){
   world.updateMatrixWorld(true);
   ctx.children.forEach(c=>c.geometry.dispose()); ctx.clear();
   if(openGroup){ const b=new THREE.Box3(); meshes.concat(lines).forEach(m=>{ if(objById(m.userData.id)?.gid===openGroup) b.expandByObject(m); }); if(!b.isEmpty()){ b.expandByScalar(0.05); ctx.add(new THREE.Box3Helper(b,0x6b2fb3)); } }
+  renderDims();
   if(save) persist();
   if(panel) renderPanel();
 }
@@ -566,6 +569,7 @@ const I={
  chamfer:'<path d="M4 20V10l6-6h10v16z"/><path d="M4 10h6V4"/>',
  thread:'<path d="M8 3v18M16 3v18M8 5l8 3M8 9l8 3M8 13l8 3M8 17l8 3"/>',
  paint:'<path d="M5 11l6-6 7 7-6 6z"/><path d="M19.5 15s1.5 2 1.5 3a1.5 1.5 0 0 1-3 0c0-1 1.5-3 1.5-3z"/>',
+ dim:'<path d="M4 8v12M20 8v12M4 14h16"/><path d="M7 11l-3 3 3 3M17 11l3 3-3 3"/>',
  tape:'<rect x="3" y="8" width="18" height="8" rx="1"/><path d="M7 8v3M11 8v4M15 8v3M19 8v4"/>',
  erase:'<path d="M8 20h12M4 15l9-9 6 6-7 7H8z"/>',
  orbit:'<ellipse cx="12" cy="12" rx="9" ry="4"/><circle cx="12" cy="12" r="2.4"/>',
@@ -576,7 +580,7 @@ const I={
 };
 const EYE='<svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
 const EYEOFF='<svg viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 6.1A10 10 0 0 1 12 6c6 0 10 6 10 6a17 17 0 0 1-3 3.6M6.5 7.6A17 17 0 0 0 2 12s4 7 10 7a9.6 9.6 0 0 0 4.5-1.1"/></svg>';
-const TOOLS=[['select','Select','Space'],['line','Line','L'],['arc','Arc','A'],['rect','Rectangle','R'],['circle','Circle','C'],['push','Push/Pull','P'],['offset','Offset','F'],['follow','Follow Me','W'],['move','Move','M'],['rotate','Rotate','Q'],['chamfer','Chamfer','K'],['thread','Thread','J'],['paint','Paint','B'],['tape','Tape','T'],['erase','Eraser','E'],['orbit','Orbit','O']];
+const TOOLS=[['select','Select','Space'],['line','Line','L'],['arc','Arc','A'],['rect','Rectangle','R'],['circle','Circle','C'],['push','Push/Pull','P'],['offset','Offset','F'],['follow','Follow Me','W'],['move','Move','M'],['rotate','Rotate','Q'],['chamfer','Chamfer','K'],['thread','Thread','J'],['paint','Paint','B'],['tape','Tape','T'],['dim','Dimension','D'],['erase','Eraser','E'],['orbit','Orbit','O']];
 const ACTS=[['undo','Undo','Ctrl+Z'],['redo','Redo','Ctrl+Y'],['group','Group','G'],['del','Delete','Del']];
 $('#tools').innerHTML=TOOLS.map(([id,l,k])=>`<button class="tb" data-t="${id}" aria-pressed="false" title="${l} (${k})"><svg viewBox="0 0 24 24">${I[id]}</svg>${l}</button>`).join('')
  +'<span class="sep"></span>'+ACTS.map(([id,l,k])=>`<button class="tb" data-a="${id}" title="${l} (${k})"><svg viewBox="0 0 24 24">${I[id]}</svg>${l}</button>`).join('');
@@ -595,10 +599,11 @@ const HINTS={
  thread:'Set pitch and depth in the panel, then click a cylinder · Subtract a threaded cylinder from a solid to tap a hole',
  paint:'Pick a color in the panel, then click objects',
  tape:'Click two points to measure the distance between them',
+ dim:'Click two points, then move out and click to place the dimension · Type an offset + Enter · Click a label to select it, Delete removes it',
  erase:'Click objects to delete them · With a mouse, drag across several',
  orbit:'Drag to orbit · Right-drag or two fingers to pan · Scroll or pinch to zoom'
 };
-const VL={line:'Length',arc:'Bulge',rect:'Dimensions',circle:'Radius',push:'Distance',offset:'Distance',move:'Distance',rotate:'Angle',tape:'Length'};
+const VL={line:'Length',arc:'Bulge',rect:'Dimensions',circle:'Radius',push:'Distance',offset:'Distance',move:'Distance',rotate:'Angle',tape:'Length',dim:'Offset'};
 let tool='select', T={phase:0}, axisLock='', copyMode=false;
 const opts={paint:'#c9b79c',fside:'out',falign:'above',chk:'ch',chs:0.05,che:'all',chm:'obj',thp:0.1,thd:0.06,thh:'R'};
 
@@ -668,6 +673,7 @@ function onDown(){
     case 'move': T.phase?finishMove():startMove(); break;
     case 'rotate': T.phase?finishRot():startRot(); break;
     case 'tape': T.phase?finishTape():startTape(); break;
+    case 'dim': dimClick(); break;
     case 'erase': if(!down.touch){ snapshot(); T={phase:0,erasing:true,n:0}; eraseHover(); } break;
   }
 }
@@ -691,6 +697,7 @@ function onMove(){
     case 'move': T.phase?updMove():hoverObj(); break;
     case 'rotate': T.phase?updRot():hoverObj(); break;
     case 'tape': updTape(); break;
+    case 'dim': updDim(); break;
     case 'erase': T.erasing?eraseHover():hoverObj(); break;
     case 'paint': case 'follow': hoverObj(); break;
     case 'chamfer': hoverEdge(); break;
@@ -1273,6 +1280,58 @@ function scaleSel(f){
 function setHidden(ids,v){ snapshot(); ids.forEach(i=>{const o=objById(i); if(o) o.hidden=v;}); if(v) ids.forEach(i=>sel.delete(i)); rebuild(); }
 function showAll(){ snapshot(); objs.forEach(o=>delete o.hidden); groups.forEach(g=>delete g.hidden); rebuild(); }
 
+/* dimensions */
+const dimsG=new THREE.Group(); scene.add(dimsG);
+const dimLabels=new Map();
+function dimSegs(A,B,off){
+  const a2=A.clone().add(off), b2=B.clone().add(off), L=off.length(), ex=L>1e-9?off.clone().normalize().multiplyScalar(Math.min(0.1,L*0.15+0.02)):V3();
+  const t=B.clone().sub(A).normalize(), tk=Math.max(0.02,A.distanceTo(B)*0.03), n=off.lengthSq()>1e-12?off.clone().normalize():V3(0,1,0), d1=t.clone().add(n).normalize().multiplyScalar(tk);
+  return [A,a2.clone().add(ex),B,b2.clone().add(ex),a2,b2,a2.clone().sub(d1),a2.clone().add(d1),b2.clone().sub(d1),b2.clone().add(d1)];
+}
+function dimPerp(A,B){ const t=B.clone().sub(A).normalize(); let n=V3(0,1,0); if(Math.abs(n.dot(t))>0.9) n=V3(0,0,1); return n.addScaledVector(t,-n.dot(t)).normalize(); }
+function renderDims(){
+  dimsG.children.forEach(c=>{c.geometry.dispose();c.material.dispose();}); dimsG.clear();
+  const keep=new Set();
+  for(const d of dims){
+    const A=V3(...d.a),B=V3(...d.b),off=V3(...d.o), on=d.id===selDim;
+    const l=new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(dimSegs(A,B,off)),new THREE.LineBasicMaterial({color:on?0x1f6bff:0x2b2d42,depthTest:false,transparent:true,opacity:.9})); l.renderOrder=998; dimsG.add(l);
+    let el2=dimLabels.get(d.id); if(!el2){ el2=document.createElement('div'); el2.className='dlab'; el2.dataset.dim=d.id; vp.appendChild(el2); dimLabels.set(d.id,el2); }
+    el2.textContent=fmt(A.distanceTo(B)); el2.classList.toggle('on',on); el2._at=A.clone().add(B).multiplyScalar(.5).add(off); keep.add(d.id);
+  }
+  for(const [id,e] of dimLabels) if(!keep.has(id)){ e.remove(); dimLabels.delete(id); }
+}
+function placeDimLabels(){ const r=vp.getBoundingClientRect(); for(const e of dimLabels.values()){ const s=toScreen(e._at,r); if(s.z>1){ e.style.display='none'; continue; } e.style.display=''; e.style.left=s.x+'px'; e.style.top=s.y+'px'; } }
+vp.addEventListener('click',e=>{ const l=e.target.closest('.dlab'); if(!l) return; const id=+l.dataset.dim; if(tool==='erase') return delDim(id); selDim=selDim===id?null:id; renderDims(); hint(selDim?'Dimension selected · Delete removes it':HINTS[tool]); });
+function delDim(id){ snapshot(); dims=dims.filter(d=>d.id!==id); if(selDim===id) selDim=null; renderDims(); persist(); toast('Dimension removed'); }
+function dimClick(){
+  if(!T.dA){ const r=point3D(); if(!r) return; T={phase:1,dA:r.p}; return; }
+  if(!T.dB){ const r=point3D(); if(!r||r.p.distanceTo(T.dA)<MIN) return; T.dB=r.p; T.off=dimPerp(T.dA,T.dB).multiplyScalar(0.3); return updDim(); }
+  updDim(); commitDim();
+}
+function dimOffsetFromCursor(){
+  const A=T.dA,B=T.dB,t=B.clone().sub(A).normalize(), vd=camera.getWorldDirection(V3()); let n=vd.clone().addScaledVector(t,-vd.dot(t));
+  if(n.lengthSq()<1e-9) return null; n.normalize(); const p=planeHit(A,n); if(!p) return null;
+  const v=p.sub(A); v.addScaledVector(t,-v.dot(t));
+  // lock to level-and-square or straight up/down, like SketchUp
+  const cands=[]; const h=V3(0,1,0).cross(t); if(h.lengthSq()>1e-6) cands.push(h.normalize()); const up=V3(0,1,0).addScaledVector(t,-t.y); if(up.lengthSq()>1e-6) cands.push(up.normalize());
+  if(!cands.length) cands.push(dimPerp(A,B));
+  let best=cands[0]; for(const c of cands) if(Math.abs(v.dot(c))>Math.abs(v.dot(best))) best=c;
+  const L=gs(v.dot(best)); return best.clone().multiplyScalar(L);
+}
+function updDim(){
+  if(!T.dA){ const r=point3D(); showSnap(r&&r.snap); return; }
+  clearPreview();
+  if(!T.dB){ const r=point3D(); showSnap(r&&r.snap); if(!r) return; pLine([T.dA,r.p],0x2b2d42,true); setV(fmt(T.dA.distanceTo(r.p))); return showTip(r.snap?r.snap.k:null); }
+  showSnap(null); const o=dimOffsetFromCursor(); if(o) T.off=o;
+  const l=new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(dimSegs(T.dA,T.dB,T.off)),new THREE.LineBasicMaterial({color:0x1f6bff,depthTest:false})); l.renderOrder=999; preview.add(l);
+  setV(fmt(T.off.length())); showTip(fmt(T.dA.distanceTo(T.dB)));
+}
+function commitDim(){
+  snapshot(); const id=dims.reduce((m,d)=>Math.max(m,d.id),0)+1;
+  dims.push({id,a:T.dA.toArray().map(r5),b:T.dB.toArray().map(r5),o:T.off.toArray().map(r5)});
+  T={phase:0}; clearPreview(); showTip(null); renderDims(); persist(); setV('');
+}
+
 /* tape measure */
 function startTape(){ const r=point3D(); if(!r) return; clearPreview(); showDim(null); T={phase:1,dragStart:true,p0:r.p}; }
 function updTape(){
@@ -1291,6 +1350,7 @@ function applyVCB(str){
   const arr=str.match(/^(?:[x*]\s*(\d+)|(\d+)\s*x)$/i), div=str.match(/^\/\s*(\d+)$/);
   if(tool==='move'&&(arr||div)) return makeArray(+(arr?(arr[1]||arr[2]):div[1]),!!div);
   if(tool==='circle'&&/^\d+\s*s$/i.test(str)){ const n=Math.max(3,Math.min(96,parseInt(str))); if(T.phase){T.seg=n;toast(n+' sides');} else if(lastOp?.k==='circle'){ const o=objById(lastOp.id); if(o){snapshot();o.seg=n;rebuild();} } else { T.seg=n; toast('Next circle: '+n+' sides'); } return; }
+  if(tool==='dim'){ const v=parseLen(str); if(!isFinite(v)) return toast('Type the offset as a distance'); if(T.dB){ const d=(T.off&&T.off.lengthSq()>1e-12?T.off.clone().normalize():dimPerp(T.dA,T.dB)).multiplyScalar(Math.abs(v)); T.off=d; return commitDim(); } return toast('Click the two points to measure first'); }
   if(tool==='rotate'){
     const deg=parseFloat(str); if(!isFinite(deg)) return toast('Type an angle in degrees');
     if(T.phase){ const da=(T.da<0?-1:1)*deg*PI/180; T.da=da; applyRot(T.orig,T.pv,T.axis,da); commitRot(); }
@@ -1340,7 +1400,7 @@ addEventListener('keydown',e=>{
   if(mod||e.altKey) return;
   if(k==='Escape'){ if(!T.phase&&openGroup){ openGroup=null; sel.clear(); rebuild(false); hint(HINTS[tool]); return; } return cancelTool(); }
   if(k==='Enter'&&(tool==='line'||tool==='arc')&&T.pts) return finishPath();
-  if(k==='Delete'||k==='Backspace'){e.preventDefault(); return delSel();}
+  if(k==='Delete'||k==='Backspace'){e.preventDefault(); if(selDim) return delDim(selDim); return delSel();}
   const al={ArrowUp:'y',ArrowRight:'x',ArrowLeft:'z',ArrowDown:''}[k];
   if(al!==undefined){ e.preventDefault(); setLock(axisLock===al?'':al); return; }
   if(/^[0-9.,'"\/-]$/.test(k)||(k==='x'&&tool==='move'&&lastOp?.copy)){ e.preventDefault(); vcb.value=k; vEdit=true; vcb.focus(); return; }
@@ -1350,7 +1410,7 @@ addEventListener('keydown',e=>{
   if(k==='h') return sel.size?setHidden([...sel],true):toast('Select something to hide');
   if(k==='g') return makeGroup();
   if(k==='x') return toggleSection();
-  const tt={' ':'select',l:'line',a:'arc',r:'rect',c:'circle',p:'push',f:'offset',w:'follow',m:'move',q:'rotate',k:'chamfer',j:'thread',b:'paint',t:'tape',e:'erase',o:'orbit'}[k.toLowerCase()];
+  const tt={' ':'select',l:'line',a:'arc',r:'rect',c:'circle',p:'push',f:'offset',w:'follow',m:'move',q:'rotate',k:'chamfer',j:'thread',b:'paint',t:'tape',d:'dim',e:'erase',o:'orbit'}[k.toLowerCase()];
   if(tt){e.preventDefault(); setTool(tt);}
 });
 
@@ -1359,7 +1419,7 @@ const PAL=['#e9e6df','#ffffff','#d9c5a0','#c9b79c','#b5651d','#a0522d','#8d99ae'
 const sw=(cur,ctx)=>`<div class="sw" data-sw="${ctx}">${PAL.map(c=>`<button data-c="${c}" style="background:${c}" aria-label="Color ${c}" aria-pressed="${c===cur}"></button>`).join('')}</div>`;
 const segc=(key,items)=>`<div class="seg">${items.map(([v,l])=>`<button data-opt="${key}" data-v="${v}" aria-pressed="${opts[key]===v}">${l}</button>`).join('')}</div>`;
 const inp=(id,label,value,attr='')=>`<div class="row"><label for="${id}">${label}</label><input id="${id}" ${attr} inputmode="decimal" value="${value}"></div>`;
-const KEYS=[['Space','Select'],['L','Line'],['A','Arc'],['R','Rectangle'],['C','Circle'],['P','Push/Pull'],['F','Offset'],['W','Follow Me'],['M','Move'],['Q','Rotate'],['K','Chamfer'],['J','Thread'],['B','Paint'],['T','Tape'],['E','Eraser'],['O','Orbit'],['G / Shift+G','Group / ungroup'],['H / Shift+H','Hide / show all'],['X','Section cut'],['Shift+Z','Fit view'],['Ctrl+Z','Undo'],['↑ → ←','Axis lock']];
+const KEYS=[['Space','Select'],['L','Line'],['A','Arc'],['R','Rectangle'],['C','Circle'],['P','Push/Pull'],['F','Offset'],['W','Follow Me'],['M','Move'],['Q','Rotate'],['K','Chamfer'],['J','Thread'],['B','Paint'],['T','Tape'],['D','Dimension'],['E','Eraser'],['O','Orbit'],['G / Shift+G','Group / ungroup'],['H / Shift+H','Hide / show all'],['X','Section cut'],['Shift+Z','Fit view'],['Ctrl+Z','Undo'],['↑ → ←','Axis lock']];
 const eul=o=>new THREE.Euler().setFromQuaternion(Q(o),'YXZ');
 const deg=r=>+((r*180/PI)%360).toFixed(2);
 function val(o,k){
@@ -1485,7 +1545,7 @@ $('#views').addEventListener('click',e=>{ const v=e.target.dataset.v; if(!v) ret
 
 /* ---------- persistence & IO ---------- */
 const KEY='formwork.model.v1'; let warned=false;
-function persist(){ try{ localStorage.setItem(KEY,JSON.stringify({unit,objs,groups})); }catch{ if(!warned){ warned=true; toast('Model too big to autosave here. Export a project file to keep it.'); } } }
+function persist(){ try{ localStorage.setItem(KEY,JSON.stringify({unit,objs,groups,dims})); }catch{ if(!warned){ warned=true; toast('Model too big to autosave here. Export a project file to keep it.'); } } }
 function sanitize(d){
   const ok=n=>typeof n==='number'&&isFinite(n), list=Array.isArray(d.objs)?d.objs:[];
   const good=o=>o&&ok(o.x)&&ok(o.y)&&ok(o.z)&&ok(o.h)&&(
@@ -1502,7 +1562,8 @@ function sanitize(d){
     if(q.gid&&!gs2.some(g=>g.id===q.gid)) delete q.gid;
     if(q.host) q.host=idMap.get(q.host); if(!q.host) delete q.host;
     return q; });
-  return {objs:objs2,groups:gs2};
+  const dims2=(Array.isArray(d.dims)?d.dims:[]).filter(x=>x&&[x.a,x.b,x.o].every(v=>Array.isArray(v)&&v.length===3&&v.every(ok))).map((x,i)=>({id:i+1,a:x.a,b:x.b,o:x.o}));
+  return {objs:objs2,groups:gs2,dims:dims2};
 }
 function sample(){ return {groups:[{id:1,name:'Cabin'}],objs:[
   {id:1,type:'box',x:0,y:0,z:0,w:6,d:4,h:3,color:'#e9e6df',gid:1,name:'Walls'},
@@ -1513,7 +1574,7 @@ function sample(){ return {groups:[{id:1,name:'Cabin'}],objs:[
   {id:6,type:'poly',x:-5,y:0,z:1,h:.5,color:'#7fa36b',name:'Planter',pts:[[-1,-2],[1,-2],[1,0],[0,0],[0,2],[-1,2]]},
   {id:7,type:'cyl',x:-3.4,y:.6,z:-1.2,r:.12,h:2.2,color:'#a0522d',name:'Leaning pole',q:[0.2588,0,0,0.9659]}
 ]}; }
-function loadModel(d){ const s=sanitize(d); objs=s.objs; groups=s.groups; nextId=objs.reduce((m,o)=>Math.max(m,o.id),0)+1; nextGid=groups.reduce((m,g)=>Math.max(m,g.id),0)+1; if(UNITS[d.unit]) unit=d.unit; $('#units').value=unit; sel.clear(); openGroup=null; }
+function loadModel(d){ const s=sanitize(d); objs=s.objs; groups=s.groups; dims=s.dims; selDim=null; nextId=objs.reduce((m,o)=>Math.max(m,o.id),0)+1; nextGid=groups.reduce((m,g)=>Math.max(m,g.id),0)+1; if(UNITS[d.unit]) unit=d.unit; $('#units').value=unit; sel.clear(); openGroup=null; }
 let restored=false;
 try{ const d=JSON.parse(localStorage.getItem(KEY)); if(d&&Array.isArray(d.objs)){ loadModel(d); restored=true; } }catch{}
 if(!restored) loadModel(sample());
@@ -1523,7 +1584,7 @@ function exportGroup(){ const g=new THREE.Group(); for(const o of objs){ if(o.ty
 function doExport(f){
   document.querySelectorAll('#fmts button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.f===f));
   try{
-    if(f==='json') io.value=JSON.stringify({app:'formwork',version:3,unit,objs,groups});
+    if(f==='json') io.value=JSON.stringify({app:'formwork',version:4,unit,objs,groups,dims});
     else if(f==='obj') io.value=new OBJExporter().parse(exportGroup());
     else if(f==='stl') io.value=new STLExporter().parse(exportGroup());
     else new GLTFExporter().parse(exportGroup(),r=>io.value=JSON.stringify(r),err=>io.value='Export failed: '+err,{binary:false});
@@ -1538,14 +1599,14 @@ $('#fmts').onclick=e=>{ const f=e.target.dataset.f; if(f) doExport(f); };
 $('#bCopy').onclick=()=>{ navigator.clipboard.writeText(io.value).then(()=>toast('Copied')).catch(()=>{ io.select(); toast('Press Ctrl+C (or ⌘C) to copy'); }); };
 $('#bLoad').onclick=()=>loadProject(io.value);
 $('#file').onchange=e=>{ const f=e.target.files[0]; if(f) f.text().then(loadProject); e.target.value=''; };
-$('#bNew').onclick=()=>{ cancelTool(); snapshot(); objs=[]; groups=[]; sel.clear(); openGroup=null; rebuild(); view(V3(...VIEWS.iso)); toast('New model. Undo brings the old one back.'); };
-$('#units').onchange=e=>{ unit=e.target.value; persist(); renderPanel(); if(secOn()) setSec(); };
+$('#bNew').onclick=()=>{ cancelTool(); snapshot(); objs=[]; groups=[]; dims=[]; selDim=null; sel.clear(); openGroup=null; rebuild(); view(V3(...VIEWS.iso)); toast('New model. Undo brings the old one back.'); };
+$('#units').onchange=e=>{ unit=e.target.value; persist(); renderPanel(); renderDims(); if(secOn()) setSec(); };
 
 /* ---------- start ---------- */
 new ResizeObserver(()=>{ const w=vp.clientWidth,h=vp.clientHeight; if(!w||!h) return; renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix(); }).observe(vp);
 rebuild(false); setTool('select'); view(V3(...VIEWS.iso));
 if(!restored) toast('Sample model loaded. Tap New to start from scratch.');
-renderer.setAnimationLoop(()=>{ renderer.render(scene,camera); placeDim(); });
+renderer.setAnimationLoop(()=>{ renderer.render(scene,camera); placeDim(); placeDimLabels(); });
 }
 </script>
 </body>

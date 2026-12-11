@@ -25,6 +25,10 @@ A browser-based 3D modeler in the spirit of SketchUp. It's a single static page 
 - Save the view as a PNG at screen size, 2× or 4×, with dimensions and notes drawn in
 - Undo/redo, autosave in the browser, project import/export, OBJ/STL/glTF export
 
+## Background worker
+
+Cutting and joining run in a Web Worker so the page stays responsive. Its source is `src/csg-worker.js`; it's bundled and embedded into `index.html` by `build-worker.sh` (needs `npm i three@0.160.0 three-bvh-csg@0.0.16 three-mesh-bvh@0.7.3 esbuild`). If the worker can't start, the app does the work on the main thread instead.
+
 ## Run locally
 
 Any static file server works:

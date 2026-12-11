@@ -157,7 +157,7 @@ dialog textarea{width:100%;height:240px;font:12px/1.4 ui-monospace,Menlo,monospa
   <div class="acts" style="margin:0 0 10px"><label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="imgClean" checked> Hide grid and axes</label><label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="imgTrans"> Transparent background</label></div>
   <img id="imgPrev" alt="Rendered view of the model" style="width:100%;border:1px solid var(--line);border-radius:8px;background:repeating-conic-gradient(#0001 0 25%,transparent 0 50%) 0 0/16px 16px">
   <p class="muted" id="imgMeta"></p>
-  <div class="acts"><a class="btn pri" id="imgDl" download="formwork.png" style="display:inline-flex;align-items:center;text-decoration:none">Download PNG</a><button type="button" class="btn" id="imgCopy">Copy image</button><span style="flex:1"></span><button class="btn" value="close">Close</button></div>
+  <div class="acts"><button type="button" class="btn pri" id="imgDl">Download PNG</button><button type="button" class="btn" id="imgCopy">Copy image</button><span style="flex:1"></span><button class="btn" value="close">Close</button></div>
   <p class="muted">If the download doesn’t start, right-click (or long-press) the picture and save it.</p>
 </form></dialog>
 <dialog id="dlg"><form method="dialog">
@@ -168,7 +168,7 @@ dialog textarea{width:100%;height:240px;font:12px/1.4 ui-monospace,Menlo,monospa
   <h2 style="margin-top:16px">Import into this model</h2>
   <p class="muted">An image (PNG, JPG) is laid flat on the ground as a tracing underlay. An STL or OBJ file becomes a solid.</p>
   <div class="acts" style="align-items:center"><label class="muted" for="impUnit">3D file units</label><select id="impUnit" class="btn"><option value="0.001">Millimeters</option><option value="0.01">Centimeters</option><option value="1">Meters</option><option value="0.0254">Inches</option></select><label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="impZup" checked> Z points up</label><label class="btn pri" style="display:inline-flex;align-items:center">Choose image or 3D file<input type="file" id="impFile" accept=".png,.jpg,.jpeg,.webp,.stl,.obj,image/*" hidden></label></div>
-  <div class="acts"><button type="button" class="btn pri" id="bCopy">Copy</button><button type="button" class="btn" id="bLoad">Load pasted project</button><label class="btn" style="display:inline-flex;align-items:center">Open project .json<input type="file" id="file" accept=".json,application/json" hidden></label><span style="flex:1"></span><button class="btn" value="close">Close</button></div>
+  <div class="acts"><button type="button" class="btn pri" id="bCopy">Copy</button><button type="button" class="btn" id="bDl">Download file</button><button type="button" class="btn" id="bLoad">Load pasted project</button><label class="btn" style="display:inline-flex;align-items:center">Open project .json<input type="file" id="file" accept=".json,application/json" hidden></label><span style="flex:1"></span><button class="btn" value="close">Close</button></div>
 </form></dialog>
 
 <script>setTimeout(()=>{if(!window.__fw)document.getElementById('hint').textContent="Couldn't load the 3D engine. Check your connection and reload."},15000)</script>
@@ -1946,8 +1946,9 @@ try{ const d=JSON.parse(localStorage.getItem(KEY)); if(d&&Array.isArray(d.objs))
 if(!restored) loadModel(sample());
 
 const dlg=$('#dlg'), io=$('#io');
-function exportGroup(){ const g=new THREE.Group(); for(const o of objs){ if(o.type==='path'||o.type==='img') continue; const g=geomFor(o); boxUV(g); const m=new THREE.Mesh(g,makeMat(o,false)); m.position.copy(P(o)); m.quaternion.copy(Q(o)); m.name=nameOf(o); g.add(m);} g.updateMatrixWorld(true); return g; }
+function exportGroup(){ const g=new THREE.Group(); for(const o of objs){ if(o.type==='path'||o.type==='img') continue; const gg=geomFor(o); boxUV(gg); const m=new THREE.Mesh(gg,makeMat(o,false)); m.position.copy(P(o)); m.quaternion.copy(Q(o)); m.name=nameOf(o); g.add(m);} g.updateMatrixWorld(true); return g; }
 function doExport(f){
+  curFmt=f;
   document.querySelectorAll('#fmts button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.f===f));
   try{
     if(f==='json') io.value=JSON.stringify({app:'formwork',version:9,unit,objs,groups,tags,dims,guides,notes,scenes,sun:sunS,images:usedImages()});
@@ -1987,6 +1988,21 @@ function import3D(file){
   else toast('Use an STL or OBJ file');
 }
 $('#impFile').onchange=e=>{ const f=e.target.files[0]; e.target.value=''; if(!f) return; if(/^image\//.test(f.type)||/\.(png|jpe?g|webp)$/i.test(f.name)) importImage(f); else import3D(f); };
+/* downloads: the artifact host's save feature inside claude.ai, a normal download elsewhere */
+let dlNS=null; const inHost=!!(window.claude&&window.claude.use);
+if(inHost) window.claude.use('downloads').then(n=>{ dlNS=n; }).catch(()=>{});
+async function offerFile(name,data,mime){
+  if(inHost){
+    if(!dlNS) return toast('Downloads aren’t available in this view. Use Copy instead.');
+    try{ await dlNS.save({filename:name,data}); toast('Saved '+name); }
+    catch(e){ if(e?.code==='declined') return; toast(e?.code==='rejected_extension'?`.${name.split('.').pop()} files can’t be downloaded here. Use Copy, or open the app from your own site.`:'Download isn’t available here. Use Copy instead.'); }
+    return;
+  }
+  const url=URL.createObjectURL(data instanceof Blob?data:new Blob([data],{type:mime||'application/octet-stream'})), a=document.createElement('a');
+  a.href=url; a.download=name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),5000);
+}
+let curFmt='json';
+
 /* image export */
 let imgK=1;
 function renderImage(){
@@ -2003,7 +2019,7 @@ function renderImage(){
     let x=sp.x-bw/2, y=anchor==='bottom'?sp.y-bh:sp.y-bh/2; g.fillStyle=card; g.strokeStyle=ink; g.lineWidth=1.2*k; g.beginPath(); g.roundRect(x,y,bw,bh,6*k); g.fill(); g.stroke();
     g.fillStyle=ink; g.textBaseline='top'; lines.forEach((t,i)=>g.fillText(t,x+pad,y+pad/2+i*fs*1.3)); };
   for(const e of dimLabels.values()) label(e,'center'); for(const e of noteLabels.values()) label(e,'bottom');
-  const url=c.toDataURL('image/png'); $('#imgPrev').src=url; $('#imgDl').href=url; $('#imgMeta').textContent=`${W} × ${H} pixels · ${(url.length*0.75/1048576).toFixed(1)} MB`;
+  const url=c.toDataURL('image/png'); $('#imgPrev').src=url; $('#imgDl').onclick=()=>c.toBlob(b=>offerFile('formwork.png',b,'image/png'),'image/png'); $('#imgMeta').textContent=`${W} × ${H} pixels · ${(url.length*0.75/1048576).toFixed(1)} MB`;
   $('#imgCopy').onclick=()=>c.toBlob(b=>{ try{ navigator.clipboard.write([new ClipboardItem({'image/png':b})]).then(()=>toast('Image copied'),()=>toast('Copying isn’t allowed here. Right-click the picture to save it.')); }catch{ toast('Copying isn’t allowed here. Right-click the picture to save it.'); } });
 }
 $('#bImg').onclick=()=>{ cancelTool(); $('#imgdlg').showModal(); renderImage(); };
@@ -2017,6 +2033,7 @@ $('#bIO').onclick=()=>{ doExport('json'); dlg.showModal(); };
 $('#fmts').onclick=e=>{ const f=e.target.dataset.f; if(f) doExport(f); };
 $('#bCopy').onclick=()=>{ navigator.clipboard.writeText(io.value).then(()=>toast('Copied')).catch(()=>{ io.select(); toast('Press Ctrl+C (or ⌘C) to copy'); }); };
 $('#bLoad').onclick=()=>loadProject(io.value);
+$('#bDl').onclick=()=>{ if(!io.value||io.value.startsWith('Export failed')) return toast('Nothing to download yet'); offerFile('formwork.'+curFmt,io.value,{json:'application/json',stl:'model/stl',obj:'text/plain',gltf:'model/gltf+json'}[curFmt]); };
 $('#file').onchange=e=>{ const f=e.target.files[0]; if(f) f.text().then(loadProject); e.target.value=''; };
 $('#bNew').onclick=()=>{ cancelTool(); snapshot(); scenes=[]; activeScene=null; renderScenes(); objs=[]; groups=[]; tags=[]; dims=[]; guides=[]; notes=[]; selDim=null; selNote=null; sel.clear(); openGroup=null; rebuild(); view(V3(...VIEWS.iso)); toast('New model. Undo brings the old one back.'); };
 $('#units').onchange=e=>{ unit=e.target.value; persist(); renderPanel(); renderDims(); if(secOn()) setSec(); };

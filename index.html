@@ -456,19 +456,19 @@ function makeMat(o,s){
 }
 
 /* ---------- model ---------- */
-let objs=[], groups=[], dims=[], guides=[], notes=[], selNote=null, selDim=null, sel=new Set(), openGroup=null, nextId=1, nextGid=1;
+let objs=[], groups=[], tags=[], dims=[], guides=[], notes=[], selNote=null, selDim=null, sel=new Set(), openGroup=null, nextId=1, nextGid=1;
 let meshes=[], lines=[], verts=[], hov=null;
 let undoStack=[], redoStack=[], lastOp=null;
 const objById=id=>objs.find(o=>o.id===id);
 const grpById=id=>groups.find(g=>g.id===id);
 const clone=o=>JSON.parse(JSON.stringify(o));
-const getState=()=>JSON.stringify({objs,groups,dims,guides,notes});
-function setState(s){ const d=JSON.parse(s); objs=d.objs; groups=d.groups||[]; dims=d.dims||[]; guides=d.guides||[]; notes=d.notes||[]; if(!notes.some(x=>x.id===selNote)) selNote=null; if(!dims.some(x=>x.id===selDim)) selDim=null; prune(); }
+const getState=()=>JSON.stringify({objs,groups,tags,dims,guides,notes});
+function setState(s){ const d=JSON.parse(s); objs=d.objs; groups=d.groups||[]; tags=d.tags||[]; dims=d.dims||[]; guides=d.guides||[]; notes=d.notes||[]; if(!notes.some(x=>x.id===selNote)) selNote=null; if(!dims.some(x=>x.id===selDim)) selDim=null; prune(); }
 function snapshot(){ undoStack.push(getState()); if(undoStack.length>60) undoStack.shift(); redoStack.length=0; }
 function undo(){ if(T.phase) return cancelTool(); if(!undoStack.length) return toast('Nothing to undo'); redoStack.push(getState()); setState(undoStack.pop()); lastOp=null; rebuild(); }
 function redo(){ if(!redoStack.length) return toast('Nothing to redo'); undoStack.push(getState()); setState(redoStack.pop()); lastOp=null; rebuild(); }
 function prune(){ for(const i of [...sel]) if(!objById(i)) sel.delete(i); groups=groups.filter(g=>objs.some(o=>o.gid===g.id)); if(openGroup&&!grpById(openGroup)) openGroup=null; }
-const hidden=o=>o.hidden||(o.gid&&grpById(o.gid)?.hidden);
+const hidden=o=>o.hidden||(o.gid&&grpById(o.gid)?.hidden)||(o.tag&&tags.find(t=>t.id===o.tag)?.hidden);
 const members=gid=>objs.filter(o=>o.gid===gid).map(o=>o.id);
 const idsFor=o=>o.gid&&o.gid!==openGroup?members(o.gid):[o.id];
 const TYPE={box:['Rectangle','Box'],cyl:['Circle','Cylinder'],poly:['Face','Solid'],mesh:['Solid','Solid'],path:['Path','Path']};
@@ -1365,7 +1365,7 @@ function scaleSel(f){
   rebuild();
 }
 function setHidden(ids,v){ snapshot(); ids.forEach(i=>{const o=objById(i); if(o) o.hidden=v;}); if(v) ids.forEach(i=>sel.delete(i)); rebuild(); }
-function showAll(){ snapshot(); objs.forEach(o=>delete o.hidden); groups.forEach(g=>delete g.hidden); rebuild(); }
+function showAll(){ snapshot(); objs.forEach(o=>delete o.hidden); groups.forEach(g=>delete g.hidden); tags.forEach(t=>delete t.hidden); rebuild(); }
 
 /* dimensions */
 const dimsG=new THREE.Group(); scene.add(dimsG);
@@ -1574,6 +1574,13 @@ function toolPanel(){
   if(tool==='rotate') return `<h2>Rotate</h2><p class="muted">Pick the axis to rotate around, then click an object and swing it.</p><div class="seg">${[['','Blue · turn'],['x','Red · tilt'],['z','Green · tilt']].map(([v,l])=>`<button data-lock="${v}" aria-pressed="${axisLock===v||(!axisLock&&v==='')}">${l}</button>`).join('')}</div>`;
   return '';
 }
+function tagsPanel(){
+  const cnt=id=>objs.filter(o=>(o.tag||0)===id).length;
+  let h=`<h2>Tags</h2><div class="oi"><span class="muted" style="padding-left:38px">Untagged</span><small>${cnt(0)}</small></div>`;
+  h+=tags.map(t=>`<div class="oi${t.hidden?' off':''}"><button class="eye" data-tageye="${t.id}" aria-label="${t.hidden?'Show':'Hide'} tag ${esc(t.name)}">${t.hidden?EYEOFF:EYE}</button><input data-tagname="${t.id}" value="${esc(t.name)}" aria-label="Tag name" style="flex:1;min-width:0;height:32px;border:1px solid transparent;border-radius:6px;background:none;font-size:15px;padding:0 6px"><small>${cnt(t.id)}</small><button class="eye" data-tagdel="${t.id}" aria-label="Delete tag ${esc(t.name)}" title="Delete tag">✕</button></div>`).join('');
+  return h+`<div class="acts"><button class="btn" data-a="newtag">+ New tag</button></div>`;
+}
+function newTag(name){ const id=tags.reduce((m,t)=>Math.max(m,t.id),0)+1, t={id,name:name||'Tag '+id}; tags.push(t); return t; }
 function outliner(){
   const row=(o,inner)=>`<div class="oi${sel.has(o.id)?' on':''}${inner?' in':''}${hidden(o)?' off':''}" data-o="${o.id}"><button class="eye" data-eye="o${o.id}" aria-label="${o.hidden?'Show':'Hide'} ${esc(nameOf(o))}">${o.hidden?EYEOFF:EYE}</button><span>${esc(nameOf(o))}</span></div>`;
   let h=`<h2>Outliner</h2>`;
@@ -1594,7 +1601,7 @@ function renderPanel(){
   const xf=`<h3>Turn & tilt 90°</h3><div class="acts"><button class="btn" data-a="r90">Turn (blue)</button><button class="btn" data-a="tx90">Tilt red</button><button class="btn" data-a="tz90">Tilt green</button></div><div class="acts"><button class="btn" data-a="dup">Duplicate</button><button class="btn" data-a="flipx">Flip red</button><button class="btn" data-a="flipz">Flip green</button></div>${inp('scl','Scale %','100')}`;
   if(wholeGroup){
     const nc=copiesOf(wholeGroup);
-    h+=`<h2>${wholeGroup.cid?'Component':'Group'}</h2><div class="row"><label for="gname">Name</label><input id="gname" value="${esc(wholeGroup.name)}"></div><p class="muted">${list.length} objects${wholeGroup.cid?` · ${nc} linked cop${nc===1?'y':'ies'} · edit inside any copy to change them all`:''}</p>${sw('', 'obj')}${list.filter(isSolid).length>1?`<h3>Combine</h3><div class="acts"><button class="btn" data-a="union">Union</button><button class="btn" data-a="subtract">Subtract</button><button class="btn" data-a="intersect">Intersect</button></div>`:''}<div class="acts"><button class="btn" data-a="open">Edit inside</button>${wholeGroup.cid?'<button class="btn" data-a="unique">Make unique</button><button class="btn" data-a="ungroup">Explode</button>':'<button class="btn" data-a="comp">Make component</button><button class="btn" data-a="ungroup">Ungroup</button>'}<button class="btn" data-a="hide">Hide</button></div>${xf}<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
+    h+=`<h2>${wholeGroup.cid?'Component':'Group'}</h2><div class="row"><label for="gname">Name</label><input id="gname" value="${esc(wholeGroup.name)}"></div><!--TAG--><p class="muted">${list.length} objects${wholeGroup.cid?` · ${nc} linked cop${nc===1?'y':'ies'} · edit inside any copy to change them all`:''}</p>${sw('', 'obj')}${list.filter(isSolid).length>1?`<h3>Combine</h3><div class="acts"><button class="btn" data-a="union">Union</button><button class="btn" data-a="subtract">Subtract</button><button class="btn" data-a="intersect">Intersect</button></div>`:''}<div class="acts"><button class="btn" data-a="open">Edit inside</button>${wholeGroup.cid?'<button class="btn" data-a="unique">Make unique</button><button class="btn" data-a="ungroup">Explode</button>':'<button class="btn" data-a="comp">Make component</button><button class="btn" data-a="ungroup">Ungroup</button>'}<button class="btn" data-a="hide">Hide</button></div>${xf}<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
   } else if(list.length===1){
     const o=list[0], F=[];
     if(o.type==='box') F.push(['w','Width'],['d','Depth']);
@@ -1603,17 +1610,18 @@ function renderPanel(){
     F.push(['x','X'],['zz','Y'],['y','Elevation'],['ry','Turn (blue) °'],['rx','Tilt (red) °'],['rz','Tilt (green) °']);
     if(o.ed) F.push(['ed.s',o.ed.k==='rd'?'Round size':'Chamfer']);
     if(o.th) F.push(['th.p','Pitch'],['th.d','Thread depth']);
-    h+=`<h2>${esc(nameOf(o))}</h2><div class="row"><label for="oname">Name</label><input id="oname" value="${esc(o.name||'')}" placeholder="${esc(nameOf(o))}"></div><p class="muted">Sizes in ${UNITS[unit].s} · type a value and press Enter${o.type==='mesh'?' · height '+fmt(o.h):''}</p>`
+    h+=`<h2>${esc(nameOf(o))}</h2><div class="row"><label for="oname">Name</label><input id="oname" value="${esc(o.name||'')}" placeholder="${esc(nameOf(o))}"></div><!--TAG--><p class="muted">Sizes in ${UNITS[unit].s} · type a value and press Enter${o.type==='mesh'?' · height '+fmt(o.h):''}</p>`
      +F.map(([k,l])=>inp('f_'+k.replace('.','_'),l,val(o,k),`data-k="${k}"`)).join('')
      +(o.type==='path'?'':sw(o.mat?'mat:'+o.mat:o.color,'obj')+`<div class="row"><label for="oc">Custom color</label><input type="color" id="oc" value="${o.color}"></div>`)
      +`<div class="acts">${o.h<FLAT&&o.type!=='path'?'<button class="btn pri" data-a="push">Push/Pull</button>':''}${o.ed?'<button class="btn" data-a="noed">Remove edge</button>':''}${o.th?`<button class="btn" data-a="hand">${o.th.hand==='L'?'Left':'Right'}-hand ⇄</button><button class="btn" data-a="noth">Remove thread</button>`:''}<button class="btn" data-a="group">Make group</button><button class="btn" data-a="comp">Make component</button><button class="btn" data-a="hide">Hide</button></div>`+xf+`<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
   } else if(list.length>1){
     const ns=list.filter(isSolid).length;
-    h+=`<h2>${list.length} objects</h2>${ns>1?`<p class="muted">Union joins solids, Subtract cuts the others out of the first one you picked, Intersect keeps only the overlap.</p><div class="acts"><button class="btn pri" data-a="union">Union</button><button class="btn pri" data-a="subtract">Subtract</button><button class="btn pri" data-a="intersect">Intersect</button></div>`:''}${sw('', 'obj')}<div class="acts"><button class="btn" data-a="group">Make group</button><button class="btn" data-a="comp">Make component</button>${gids.length?'<button class="btn" data-a="ungroup">Ungroup</button>':''}<button class="btn" data-a="hide">Hide</button></div>${xf}<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
+    h+=`<h2>${list.length} objects</h2><!--TAG-->${ns>1?`<p class="muted">Union joins solids, Subtract cuts the others out of the first one you picked, Intersect keeps only the overlap.</p><div class="acts"><button class="btn pri" data-a="union">Union</button><button class="btn pri" data-a="subtract">Subtract</button><button class="btn pri" data-a="intersect">Intersect</button></div>`:''}${sw('', 'obj')}<div class="acts"><button class="btn" data-a="group">Make group</button><button class="btn" data-a="comp">Make component</button>${gids.length?'<button class="btn" data-a="ungroup">Ungroup</button>':''}<button class="btn" data-a="hide">Hide</button></div>${xf}<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
   } else if(!h){
     h+=`<h2>Entity info</h2><p class="muted">Nothing selected.</p><details><summary class="muted" style="cursor:pointer">Keyboard shortcuts</summary><div class="keys">${KEYS.map(([a,b])=>`<kbd>${a}</kbd><span>${b}</span>`).join('')}</div></details>`;
   }
-  h+='<hr>'+outliner();
+  if(list.length) h=h.replace('<!--TAG-->',`<div class="row"><label for="otag">Tag</label><select id="otag" style="height:36px;border:1px solid var(--line);border-radius:7px;background:var(--bg);font-size:16px;padding:0 6px"><option value="0">Untagged</option>${tags.map(t=>`<option value="${t.id}" ${list.every(o=>o.tag===t.id)?'selected':''}>${esc(t.name)}</option>`).join('')}<option value="new">New tag…</option></select></div>`);
+  h+='<hr>'+tagsPanel()+'<hr>'+outliner();
   const sc=Pn.scrollTop; Pn.innerHTML=h; Pn.scrollTop=sc;
   Pn.classList.toggle('empty',!list.length&&!toolPanel());
 }
@@ -1621,6 +1629,8 @@ $('#panel').addEventListener('focusin',e=>{ if(e.target.id==='noteTxt') snapshot
 $('#panel').addEventListener('input',e=>{ if(e.target.id!=='noteTxt') return; const n=notes.find(x=>x.id===selNote); if(!n) return; n.text=e.target.value.slice(0,500); renderNotes(); persist(); });
 $('#panel').addEventListener('change',e=>{
   const t=e.target, list=[...sel].map(objById).filter(Boolean);
+  if(t.id==='otag'){ snapshot(); let id=+t.value; if(t.value==='new') id=newTag().id; list.forEach(o=>{ if(id) o.tag=id; else delete o.tag; }); return rebuild(); }
+  if(t.dataset.tagname){ const tg=tags.find(x=>x.id===+t.dataset.tagname); if(tg){ snapshot(); tg.name=t.value.trim().slice(0,40)||tg.name; rebuild(); } return; }
   if(t.dataset.optn){ const v=parseLen(t.value); if(!(v>0)){ toast('Type a size above zero'); return renderPanel(); } opts[t.dataset.optn]=v; return; }
   if(t.id==='oname'&&list.length===1){ snapshot(); list[0].name=t.value.trim().slice(0,60)||undefined; return rebuild(); }
   if(t.id==='gname'){ const g=grpById(list[0]?.gid); if(g){ snapshot(); g.name=t.value.trim().slice(0,60)||g.name; rebuild(); } return; }
@@ -1641,6 +1651,8 @@ $('#panel').addEventListener('change',e=>{
 });
 $('#panel').addEventListener('click',e=>{
   const b=e.target.closest('button'), rowEl=e.target.closest('.oi');
+  if(b?.dataset.tageye){ const tg=tags.find(x=>x.id===+b.dataset.tageye); snapshot(); tg.hidden=!tg.hidden; if(tg.hidden) objs.forEach(o=>{ if(o.tag===tg.id) sel.delete(o.id); }); return rebuild(); }
+  if(b?.dataset.tagdel){ const id=+b.dataset.tagdel; snapshot(); tags=tags.filter(x=>x.id!==id); objs.forEach(o=>{ if(o.tag===id) delete o.tag; }); return rebuild(); }
   if(b?.dataset.eye){ const id=+b.dataset.eye.slice(1); if(b.dataset.eye[0]==='g'){ const g=grpById(id); snapshot(); g.hidden=!g.hidden; if(g.hidden) members(id).forEach(i=>sel.delete(i)); rebuild(); } else { const o=objById(id); setHidden([id],!o.hidden); } return; }
   if(b?.dataset.c||b?.dataset.m){ const v=b.dataset.c||'mat:'+b.dataset.m; if(b.closest('[data-sw=paint]')){ opts.paint=v; renderPanel(); } else { snapshot(); [...sel].map(objById).forEach(o=>o&&applyPaint(o,v)); rebuild(); } return; }
   if(b?.dataset.opt){ opts[b.dataset.opt]=b.dataset.v; renderPanel(); return; }
@@ -1652,6 +1664,7 @@ function act(a){
   const ids=[...sel];
   switch(a){
     case 'undo': return undo(); case 'redo': return redo(); case 'del': return delSel(); case 'push': return setTool('push');
+    case 'newtag': { snapshot(); const t=newTag(); if(ids.length) ids.forEach(i=>objById(i).tag=t.id); rebuild(); setTimeout(()=>{ const inp=document.querySelector(`[data-tagname="${t.id}"]`); inp?.focus(); inp?.select(); },30); return toast(ids.length?`${t.name} made and given to the selection`:`${t.name} made`); }
     case 'gshow': opts.showGuides=!opts.showGuides; renderGuides(); return renderPanel();
     case 'gclear': snapshot(); guides=[]; renderGuides(); persist(); renderPanel(); return toast('Guides deleted');
     case 'delnote': return selNote&&delNote(selNote);
@@ -1692,7 +1705,7 @@ $('#views').addEventListener('click',e=>{ const v=e.target.dataset.v; if(!v) ret
 
 /* ---------- persistence & IO ---------- */
 const KEY='formwork.model.v1'; let warned=false;
-function persist(){ try{ localStorage.setItem(KEY,JSON.stringify({unit,objs,groups,dims,guides,notes})); }catch{ if(!warned){ warned=true; toast('Model too big to autosave here. Export a project file to keep it.'); } } }
+function persist(){ try{ localStorage.setItem(KEY,JSON.stringify({unit,objs,groups,tags,dims,guides,notes})); }catch{ if(!warned){ warned=true; toast('Model too big to autosave here. Export a project file to keep it.'); } } }
 function sanitize(d){
   const ok=n=>typeof n==='number'&&isFinite(n), list=Array.isArray(d.objs)?d.objs:[];
   const good=o=>o&&ok(o.x)&&ok(o.y)&&ok(o.z)&&ok(o.h)&&(
@@ -1715,7 +1728,9 @@ function sanitize(d){
   const v3=v=>Array.isArray(v)&&v.length===3&&v.every(ok);
   const guides2=(Array.isArray(d.guides)?d.guides:[]).filter(g=>g&&v3(g.p)&&(g.t==='pt'||g.t==='line'&&v3(g.d))).map((g,i)=>({id:i+1,t:g.t,p:g.p,...(g.t==='line'?{d:g.d}:{})}));
   const notes2=(Array.isArray(d.notes)?d.notes:[]).filter(n=>n&&v3(n.a)&&v3(n.b)).map((n,i)=>({id:i+1,a:n.a,b:n.b,text:String(n.text??'').slice(0,500)}));
-  return {objs:objs2,groups:gs2,dims:dims2,guides:guides2,notes:notes2};
+  const tags2=(Array.isArray(d.tags)?d.tags:[]).filter(t=>t&&ok(t.id)).map(t=>({id:t.id,name:String(t.name||'Tag').slice(0,40),...(t.hidden?{hidden:true}:{})}));
+  objs2.forEach(o=>{ if(o.tag!=null&&!tags2.some(t=>t.id===o.tag)) delete o.tag; });
+  return {objs:objs2,groups:gs2,tags:tags2,dims:dims2,guides:guides2,notes:notes2};
 }
 function sample(){ return {groups:[{id:1,name:'Cabin'}],objs:[
   {id:1,type:'box',x:0,y:0,z:0,w:6,d:4,h:3,color:'#e9e6df',mat:'brick',gid:1,name:'Walls'},
@@ -1726,7 +1741,7 @@ function sample(){ return {groups:[{id:1,name:'Cabin'}],objs:[
   {id:6,type:'poly',x:-5,y:0,z:1,h:.5,color:'#7fa36b',name:'Planter',pts:[[-1,-2],[1,-2],[1,0],[0,0],[0,2],[-1,2]]},
   {id:7,type:'cyl',x:-3.4,y:.6,z:-1.2,r:.12,h:2.2,color:'#a0522d',mat:'wood',name:'Leaning pole',q:[0.2588,0,0,0.9659]}
 ]}; }
-function loadModel(d){ const s=sanitize(d); objs=s.objs; groups=s.groups; dims=s.dims; guides=s.guides; notes=s.notes; selDim=null; selNote=null; nextId=objs.reduce((m,o)=>Math.max(m,o.id),0)+1; nextGid=groups.reduce((m,g)=>Math.max(m,g.id),0)+1; if(UNITS[d.unit]) unit=d.unit; $('#units').value=unit; sel.clear(); openGroup=null; }
+function loadModel(d){ const s=sanitize(d); objs=s.objs; groups=s.groups; tags=s.tags; dims=s.dims; guides=s.guides; notes=s.notes; selDim=null; selNote=null; nextId=objs.reduce((m,o)=>Math.max(m,o.id),0)+1; nextGid=groups.reduce((m,g)=>Math.max(m,g.id),0)+1; if(UNITS[d.unit]) unit=d.unit; $('#units').value=unit; sel.clear(); openGroup=null; }
 let restored=false;
 try{ const d=JSON.parse(localStorage.getItem(KEY)); if(d&&Array.isArray(d.objs)){ loadModel(d); restored=true; } }catch{}
 if(!restored) loadModel(sample());
@@ -1736,7 +1751,7 @@ function exportGroup(){ const g=new THREE.Group(); for(const o of objs){ if(o.ty
 function doExport(f){
   document.querySelectorAll('#fmts button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.f===f));
   try{
-    if(f==='json') io.value=JSON.stringify({app:'formwork',version:5,unit,objs,groups,dims,guides,notes});
+    if(f==='json') io.value=JSON.stringify({app:'formwork',version:6,unit,objs,groups,tags,dims,guides,notes});
     else if(f==='obj') io.value=new OBJExporter().parse(exportGroup());
     else if(f==='stl') io.value=new STLExporter().parse(exportGroup());
     else new GLTFExporter().parse(exportGroup(),r=>io.value=JSON.stringify(r),err=>io.value='Export failed: '+err,{binary:false});
@@ -1751,7 +1766,7 @@ $('#fmts').onclick=e=>{ const f=e.target.dataset.f; if(f) doExport(f); };
 $('#bCopy').onclick=()=>{ navigator.clipboard.writeText(io.value).then(()=>toast('Copied')).catch(()=>{ io.select(); toast('Press Ctrl+C (or ⌘C) to copy'); }); };
 $('#bLoad').onclick=()=>loadProject(io.value);
 $('#file').onchange=e=>{ const f=e.target.files[0]; if(f) f.text().then(loadProject); e.target.value=''; };
-$('#bNew').onclick=()=>{ cancelTool(); snapshot(); objs=[]; groups=[]; dims=[]; guides=[]; notes=[]; selDim=null; selNote=null; sel.clear(); openGroup=null; rebuild(); view(V3(...VIEWS.iso)); toast('New model. Undo brings the old one back.'); };
+$('#bNew').onclick=()=>{ cancelTool(); snapshot(); objs=[]; groups=[]; tags=[]; dims=[]; guides=[]; notes=[]; selDim=null; selNote=null; sel.clear(); openGroup=null; rebuild(); view(V3(...VIEWS.iso)); toast('New model. Undo brings the old one back.'); };
 $('#units').onchange=e=>{ unit=e.target.value; persist(); renderPanel(); renderDims(); if(secOn()) setSec(); };
 
 /* ---------- start ---------- */

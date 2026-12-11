@@ -15,6 +15,7 @@ A browser-based 3D modeler in the spirit of SketchUp. It's a single static page 
 - Guide points and guide lines from the Tape tool, with snapping; text notes with leader lines
 - Components: linked copies that update together when one is edited
 - Materials: wood, brick, concrete, tile, grass, brushed metal and glass, at real-world scale
+- Tags (layers) to show and hide sets of objects
 - Groups, outliner, hide/show, section cut
 - Typed dimensions in m, cm, mm or ft; snapping and axis locks
 - Undo/redo, autosave in the browser, project import/export, OBJ/STL/glTF export

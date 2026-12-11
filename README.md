@@ -1,0 +1,30 @@
+# Formwork
+
+A browser-based 3D modeler in the spirit of SketchUp. It's a single static page (`index.html`) with no build step; the 3D engine (three.js) and the solid-geometry library (three-bvh-csg) load from the jsDelivr CDN.
+
+## Features
+
+- Draw rectangles, circles, polygons and open paths on the ground or on any face
+- Push/Pull faces, including faces of cut, joined or swept solids
+- Cut windows, doors and holes by pushing a shape into a solid
+- Union, Subtract and Intersect
+- Follow Me sweeps, Offset, Move/Copy with arrays, Rotate on any axis, Flip, Scale
+- Chamfer and round: whole objects, single edges, inside corners, and whole rims (countersinks)
+- Screw threads on cylinders (subtract one from a solid to tap a hole)
+- Groups, outliner, hide/show, section cut
+- Typed dimensions in m, cm, mm or ft; snapping and axis locks
+- Undo/redo, autosave in the browser, project import/export, OBJ/STL/glTF export
+
+## Run locally
+
+Any static file server works:
+
+```sh
+npx serve .
+# or
+python3 -m http.server 8000
+```
+
+## Deploy on Cloudflare Pages
+
+Connect this repository in Cloudflare Pages with **no build command** and **build output directory `/`**. Every push to `main` then deploys automatically.

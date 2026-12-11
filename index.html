@@ -622,6 +622,7 @@ const I={
  follow:'<path d="M3 18c5 0 4-12 9-12s4 12 9 12"/><path d="M2 6h5v5H2z"/>',
  move:'<path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>',
  rotate:'<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/>',
+ scale:'<path d="M4 20V11h9v9z"/><path d="M13 11l7-7M15 4h5v5"/>',
  chamfer:'<path d="M4 20V10l6-6h10v16z"/><path d="M4 10h6V4"/>',
  thread:'<path d="M8 3v18M16 3v18M8 5l8 3M8 9l8 3M8 13l8 3M8 17l8 3"/>',
  paint:'<path d="M5 11l6-6 7 7-6 6z"/><path d="M19.5 15s1.5 2 1.5 3a1.5 1.5 0 0 1-3 0c0-1 1.5-3 1.5-3z"/>',
@@ -637,7 +638,7 @@ const I={
 };
 const EYE='<svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
 const EYEOFF='<svg viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 6.1A10 10 0 0 1 12 6c6 0 10 6 10 6a17 17 0 0 1-3 3.6M6.5 7.6A17 17 0 0 0 2 12s4 7 10 7a9.6 9.6 0 0 0 4.5-1.1"/></svg>';
-const TOOLS=[['select','Select','Space'],['line','Line','L'],['arc','Arc','A'],['rect','Rectangle','R'],['circle','Circle','C'],['push','Push/Pull','P'],['offset','Offset','F'],['follow','Follow Me','W'],['move','Move','M'],['rotate','Rotate','Q'],['chamfer','Chamfer','K'],['thread','Thread','J'],['paint','Paint','B'],['tape','Tape','T'],['dim','Dimension','D'],['text','Text','N'],['erase','Eraser','E'],['orbit','Orbit','O']];
+const TOOLS=[['select','Select','Space'],['line','Line','L'],['arc','Arc','A'],['rect','Rectangle','R'],['circle','Circle','C'],['push','Push/Pull','P'],['offset','Offset','F'],['follow','Follow Me','W'],['move','Move','M'],['rotate','Rotate','Q'],['scale','Scale','S'],['chamfer','Chamfer','K'],['thread','Thread','J'],['paint','Paint','B'],['tape','Tape','T'],['dim','Dimension','D'],['text','Text','N'],['erase','Eraser','E'],['orbit','Orbit','O']];
 const ACTS=[['undo','Undo','Ctrl+Z'],['redo','Redo','Ctrl+Y'],['group','Group','G'],['del','Delete','Del']];
 $('#tools').innerHTML=TOOLS.map(([id,l,k])=>`<button class="tb" data-t="${id}" aria-pressed="false" title="${l} (${k})"><svg viewBox="0 0 24 24">${I[id]}</svg>${l}</button>`).join('')
  +'<span class="sep"></span>'+ACTS.map(([id,l,k])=>`<button class="tb" data-a="${id}" title="${l} (${k})"><svg viewBox="0 0 24 24">${I[id]}</svg>${l}</button>`).join('');
@@ -652,6 +653,7 @@ const HINTS={
  follow:'Click a flat profile face, then the path: a drawn path, a face, or a solid (its end edge) · Options in the panel',
  move:'Click an object, then where it goes · Arrow keys or chips lock an axis · Copy, then type x5 + Enter for an array',
  rotate:'Click an object, then swing it · Chips or arrow keys pick the axis: Blue turns, Red and Green tilt · Type an angle + Enter',
+ scale:'Click an object, then drag a corner handle to scale evenly or a face handle to stretch one way · Type a factor (2) or a size (3m) + Enter',
  chamfer:'Set chamfer or round and the size in the panel · Click a solid for all its edges, or hover one edge until it lights up and click it',
  thread:'Set pitch and depth in the panel, then click a cylinder · Subtract a threaded cylinder from a solid to tap a hole',
  paint:'Pick a color or a material (wood, brick, glass…) in the panel, then click objects',
@@ -661,7 +663,7 @@ const HINTS={
  erase:'Click objects to delete them · With a mouse, drag across several',
  orbit:'Drag to orbit · Right-drag or two fingers to pan · Scroll or pinch to zoom'
 };
-const VL={line:'Length',arc:'Bulge',rect:'Dimensions',circle:'Radius',push:'Distance',offset:'Distance',move:'Distance',rotate:'Angle',tape:'Length',dim:'Offset'};
+const VL={line:'Length',arc:'Bulge',rect:'Dimensions',circle:'Radius',push:'Distance',offset:'Distance',move:'Distance',rotate:'Angle',scale:'Scale',tape:'Length',dim:'Offset'};
 let tool='select', T={phase:0}, axisLock='', copyMode=false;
 const opts={tapeLeave:'pt',showGuides:true,paint:'#c9b79c',fside:'out',falign:'above',chk:'ch',chs:0.05,che:'all',chm:'obj',thp:0.1,thd:0.06,thh:'R'};
 
@@ -680,6 +682,7 @@ function setTool(t){
   renderPanel();
 }
 function cancelTool(){
+  if(scaleG.children.length){ scaleG.children.forEach(c=>{c.geometry.dispose();c.material.dispose();}); scaleG.clear(); }
   if(T.began){ const s=undoStack.pop(); if(s) setState(s); rebuild(); }
   if(T.prof){ sel.delete(T.prof); rebuild(false); }
   T={phase:0}; clearPreview(); showSnap(null); showTip(null); if(tool!=='tape') showDim(null);
@@ -720,7 +723,7 @@ el.addEventListener('dblclick',e=>{
 });
 controls.addEventListener('start',()=>{showSnap(null);showTip(null);});
 
-const DRAG=['rect','circle','push','offset','move','rotate','tape'];
+const DRAG=['rect','circle','push','offset','move','rotate','tape','scale'];
 function onDown(){
   switch(tool){
     case 'rect':case 'circle': T.phase?finishShape():startShape(); break;
@@ -730,6 +733,7 @@ function onDown(){
     case 'offset': T.phase?finishOffset():startOffset(); break;
     case 'move': T.phase?finishMove():startMove(); break;
     case 'rotate': T.phase?finishRot():startRot(); break;
+    case 'scale': scaleDown(); break;
     case 'tape': T.phase?finishTape():startTape(); break;
     case 'dim': dimClick(); break;
     case 'text': textClick(); break;
@@ -755,6 +759,7 @@ function onMove(){
     case 'offset': T.phase?updOffset():hoverFace(); break;
     case 'move': T.phase?updMove():hoverObj(); break;
     case 'rotate': T.phase?updRot():hoverObj(); break;
+    case 'scale': scaleMove(); break;
     case 'tape': updTape(); break;
     case 'dim': updDim(); break;
     case 'text': updText(); break;
@@ -1160,6 +1165,70 @@ function commitRot(){
 }
 function rotSel(axisKey,deg){ const ids=[...sel]; if(!ids.length) return; snapshot(); applyRot(origRot(ids),selBounds(ids).getCenter(V3()),AX[axisKey],deg*PI/180); rebuild(); }
 
+/* scale with handles */
+const scaleG=new THREE.Group(); scene.add(scaleG);
+function axisPerm(o){ // object's local axes as world axes (index and sign) when it is square to the world, else null
+  const m=new THREE.Matrix4().makeRotationFromQuaternion(Q(o)).elements, out=[];
+  for(let c=0;c<3;c++){ const v=[m[c*4],m[c*4+1],m[c*4+2]]; const i=v.findIndex(x=>Math.abs(Math.abs(x)-1)<1e-4); if(i<0) return null; out.push(i); }
+  return out;
+}
+function scaleOne(o,g,anchor,f){
+  Object.assign(o,clone(g)); const p=P(g).sub(anchor); setP(o,V3(anchor.x+p.x*f.x,anchor.y+p.y*f.y,anchor.z+p.z*f.z));
+  const uni=Math.abs(f.x-f.y)<1e-9&&Math.abs(f.y-f.z)<1e-9, perm=axisPerm(g);
+  const fa=[f.x,f.y,f.z], l=perm?perm.map(i=>fa[i]):null;
+  if(uni){ const k=f.x; o.h=g.h*k; for(const key of ['w','d','r']) if(g[key]) o[key]=g[key]*k; if(g.pts) o.pts=g.pts.map(p=>[r5(p[0]*k),r5(p[1]*k)]); if(g.tri){ o.tri=g.tri.map(v=>r5(v*k)); o.mid=uid(); } if(g.ed) o.ed.s=g.ed.s*k; if(g.th){ o.th.p=g.th.p*k; o.th.d=g.th.d*k; } return; }
+  const canKeep=l&&(g.type!=='cyl'||Math.abs(l[0]-l[2])<1e-9);
+  if(canKeep){
+    o.h=g.h*l[1]; if(g.w) o.w=g.w*l[0]; if(g.d) o.d=g.d*l[2]; if(g.r) o.r=g.r*l[0];
+    if(g.pts) o.pts=g.pts.map(p=>[r5(p[0]*l[0]),r5(p[1]*l[2])]);
+    if(g.tri){ o.tri=g.tri.map((v,i)=>r5(v*l[i%3])); o.mid=uid(); }
+    if(g.ed) o.ed.s=g.ed.s*Math.min(...l); if(g.th){ o.th.p=g.th.p*l[1]; o.th.d=g.th.d*l[0]; }
+    return;
+  }
+  if(!isSolid(g)) return; // flat and path shapes off the axes keep their shape
+  const wg=worldGeom(g); wg.translate(-anchor.x,-anchor.y,-anchor.z); wg.scale(f.x,f.y,f.z); wg.translate(anchor.x,anchor.y,anchor.z);
+  const m=meshFrom(wg); for(const k of ['ed','th','seg','w','d','r','pts']) delete o[k]; Object.assign(o,m,{type:'mesh'});
+}
+function scaleHandles(B){
+  const c=B.getCenter(V3()), H=[];
+  for(const x of [0,1]) for(const y of [0,1]) for(const z of [0,1]){ const p=V3(x?B.max.x:B.min.x,y?B.max.y:B.min.y,z?B.max.z:B.min.z), a=V3(x?B.min.x:B.max.x,y?B.min.y:B.max.y,z?B.min.z:B.max.z); H.push({p,a,kind:'corner'}); }
+  for(const [ax,i] of [['x',0],['y',1],['z',2]]) for(const side of ['min','max']){ const p=c.clone(), a=c.clone(); p[ax]=B[side][ax]; a[ax]=B[side==='min'?'max':'min'][ax]; H.push({p,a,kind:ax}); }
+  return H;
+}
+function drawScale(hot){
+  scaleG.children.forEach(c=>{c.geometry.dispose();c.material.dispose();}); scaleG.clear(); if(!T.sc) return;
+  const B=T.sc.B; const bh=new THREE.Box3Helper(B,0x1f6bff); bh.material.depthTest=false; bh.renderOrder=996; scaleG.add(bh);
+  const size=Math.max(B.getSize(V3()).length()*0.018,0.03);
+  T.sc.H.forEach((h,i)=>{ const m=new THREE.Mesh(new THREE.BoxGeometry(size,size,size),new THREE.MeshBasicMaterial({color:i===hot?0xffa000:h.kind==='corner'?0x1f6bff:AXC[h.kind==='y'?'y':h.kind==='x'?'x':'z'],depthTest:false})); m.position.copy(h.p); m.renderOrder=999; scaleG.add(m); });
+}
+function hotHandle(){ if(!T.sc) return -1; const r=vp.getBoundingClientRect(); let best=-1,bd=14; T.sc.H.forEach((h,i)=>{ const s2=toScreen(h.p,r); if(s2.z>1) return; const d=Math.hypot(s2.x-mx,s2.y-my); if(d<bd){bd=d;best=i;} }); return best; }
+function scaleSelect(ids){ const B=selBounds(ids); if(B.isEmpty()) return; T={phase:0,sc:{ids,B,H:scaleHandles(B)}}; sel=new Set(ids); rebuild(false); drawScale(-1); }
+function scaleDown(){
+  if(T.drag){ scaleMove(); return scaleCommit(); }
+  const hi=hotHandle();
+  if(hi>=0){ const h=T.sc.H[hi], dir=h.p.clone().sub(h.a), L=dir.length(); if(L<1e-9) return;
+    snapshot(); T.phase=1; T.dragStart=true; T.began=true; T.drag={h,dir:dir.normalize(),L,orig:T.sc.ids.map(i=>clone(objById(i))),f:V3(1,1,1)}; return; }
+  const hit=pickAny(); if(!hit){ T={phase:0}; drawScale(-1); sel.clear(); return rebuild(false); }
+  scaleSelect(idsFor(objById(hit.object.userData.id)));
+}
+function applyScaleF(f){ const D=T.drag; D.f=f; for(const g of D.orig){ const o=objById(g.id); if(o) scaleOne(o,g,D.h.a,f); } }
+function scaleMove(){
+  if(!T.drag){ if(T.sc) drawScale(hotHandle()); else hoverObj(); return; }
+  const D=T.drag, s2=rayLineParam(D.h.a,D.dir); if(s2===null) return;
+  let k=Math.max(0.01,s2/D.L); if(gsnap.checked) k=Math.max(0.05,Math.round(k*20)/20);
+  const f=D.h.kind==='corner'?V3(k,k,k):V3(D.h.kind==='x'?k:1,D.h.kind==='y'?k:1,D.h.kind==='z'?k:1);
+  applyScaleF(f); rebuild(false,false); T.sc.B=selBounds(T.sc.ids); drawScale(-1);
+  setV(k.toFixed(2)+'×'); showTip(`${D.h.kind==='corner'?'Even':'Stretch '+AXN[D.h.kind]} · ${k.toFixed(2)}×`);
+}
+function scaleCommit(){ const ids=T.sc.ids; T.began=false; T.drag=null; T.phase=0; showTip(null); rebuild(); T.sc.B=selBounds(ids); T.sc.H=scaleHandles(T.sc.B); drawScale(-1); }
+function scaleTyped(str){
+  const hasUnit=/[a-z'"]/i.test(str), n=hasUnit?parseLen(str):parseFloat(str); if(!(n>0)) return toast('Type a factor like 2, or a size like 3m');
+  let D=T.drag; if(!D){ const corner=T.sc.H[7]; snapshot(); T.began=true; D=T.drag={h:corner,dir:corner.p.clone().sub(corner.a).normalize(),L:corner.p.distanceTo(corner.a),orig:T.sc.ids.map(i=>clone(objById(i)))}; }
+  const size=D.h.kind==='corner'?T.sc.B.getSize(V3()).x/(D.f?.x||1):D.L;
+  const k=hasUnit?n/(D.h.kind==='corner'?(size||D.L):D.L):n;
+  applyScaleF(D.h.kind==='corner'?V3(k,k,k):V3(D.h.kind==='x'?k:1,D.h.kind==='y'?k:1,D.h.kind==='z'?k:1)); scaleCommit();
+}
+
 /* follow me (in the path's own plane) */
 function followClick(){
   const h=pickAny(); if(!h) return toast(T.prof?'Click the path':'Click a flat profile face first');
@@ -1504,6 +1573,7 @@ function applyVCB(str){
   if(tool==='move'&&(arr||div)) return makeArray(+(arr?(arr[1]||arr[2]):div[1]),!!div);
   if(tool==='circle'&&/^\d+\s*s$/i.test(str)){ const n=Math.max(3,Math.min(96,parseInt(str))); if(T.phase){T.seg=n;toast(n+' sides');} else if(lastOp?.k==='circle'){ const o=objById(lastOp.id); if(o){snapshot();o.seg=n;rebuild();} } else { T.seg=n; toast('Next circle: '+n+' sides'); } return; }
   if(tool==='dim'){ const v=parseLen(str); if(!isFinite(v)) return toast('Type the offset as a distance'); if(T.dB){ const d=(T.off&&T.off.lengthSq()>1e-12?T.off.clone().normalize():dimPerp(T.dA,T.dB)).multiplyScalar(Math.abs(v)); T.off=d; return commitDim(); } return toast('Click the two points to measure first'); }
+  if(tool==='scale'){ if(!T.sc) return toast('Click an object first'); return scaleTyped(str); }
   if(tool==='rotate'){
     const deg=parseFloat(str); if(!isFinite(deg)) return toast('Type an angle in degrees');
     if(T.phase){ const da=(T.da<0?-1:1)*deg*PI/180; T.da=da; applyRot(T.orig,T.pv,T.axis,da); commitRot(); }
@@ -1564,7 +1634,7 @@ addEventListener('keydown',e=>{
   if(k==='h') return sel.size?setHidden([...sel],true):toast('Select something to hide');
   if(k==='g') return makeGroup();
   if(k==='x') return toggleSection();
-  const tt={' ':'select',l:'line',a:'arc',r:'rect',c:'circle',p:'push',f:'offset',w:'follow',m:'move',q:'rotate',k:'chamfer',j:'thread',b:'paint',t:'tape',d:'dim',n:'text',e:'erase',o:'orbit'}[k.toLowerCase()];
+  const tt={' ':'select',l:'line',a:'arc',r:'rect',c:'circle',p:'push',f:'offset',w:'follow',m:'move',q:'rotate',s:'scale',k:'chamfer',j:'thread',b:'paint',t:'tape',d:'dim',n:'text',e:'erase',o:'orbit'}[k.toLowerCase()];
   if(tt){e.preventDefault(); setTool(tt);}
 });
 
@@ -1573,7 +1643,7 @@ const PAL=['#e9e6df','#ffffff','#d9c5a0','#c9b79c','#b5651d','#a0522d','#8d99ae'
 const sw=(cur,ctx)=>`<div class="sw" data-sw="${ctx}">${PAL.map(c=>`<button data-c="${c}" style="background:${c}" aria-label="Color ${c}" aria-pressed="${c===cur}"></button>`).join('')}</div><div class="sw" data-sw="${ctx}">${Object.keys(MATS).map(k=>`<button data-m="${k}" title="${MATS[k].name}" style="background:url(${matInfo(k).thumb}) center/cover" aria-label="${MATS[k].name}" aria-pressed="${cur==='mat:'+k}"></button>`).join('')}</div>`;
 const segc=(key,items)=>`<div class="seg">${items.map(([v,l])=>`<button data-opt="${key}" data-v="${v}" aria-pressed="${opts[key]===v}">${l}</button>`).join('')}</div>`;
 const inp=(id,label,value,attr='')=>`<div class="row"><label for="${id}">${label}</label><input id="${id}" ${attr} inputmode="decimal" value="${value}"></div>`;
-const KEYS=[['Space','Select'],['L','Line'],['A','Arc'],['R','Rectangle'],['C','Circle'],['P','Push/Pull'],['F','Offset'],['W','Follow Me'],['M','Move'],['Q','Rotate'],['K','Chamfer'],['J','Thread'],['B','Paint'],['T','Tape'],['D','Dimension'],['N','Text note'],['E','Eraser'],['O','Orbit'],['G / Shift+G','Group / ungroup'],['Ctrl+Shift+C','Make component'],['H / Shift+H','Hide / show all'],['X','Section cut'],['Shift+Z','Fit view'],['Ctrl+Z','Undo'],['↑ → ←','Axis lock']];
+const KEYS=[['Space','Select'],['L','Line'],['A','Arc'],['R','Rectangle'],['C','Circle'],['P','Push/Pull'],['F','Offset'],['W','Follow Me'],['M','Move'],['Q','Rotate'],['S','Scale'],['K','Chamfer'],['J','Thread'],['B','Paint'],['T','Tape'],['D','Dimension'],['N','Text note'],['E','Eraser'],['O','Orbit'],['G / Shift+G','Group / ungroup'],['Ctrl+Shift+C','Make component'],['H / Shift+H','Hide / show all'],['X','Section cut'],['Shift+Z','Fit view'],['Ctrl+Z','Undo'],['↑ → ←','Axis lock']];
 const eul=o=>new THREE.Euler().setFromQuaternion(Q(o),'YXZ');
 const deg=r=>+((r*180/PI)%360).toFixed(2);
 function val(o,k){

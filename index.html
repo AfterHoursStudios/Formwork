@@ -4229,7 +4229,7 @@ function latheGeom(r,h,ed,seg){
 function threadGeom(r,h,th){
   const p=Math.max(th.p,0.0005), dp=Math.min(th.d,r*0.45), N=48, M=Math.min(1600,Math.max(4,Math.ceil(h/p*12))), sg=th.hand==='L'?-1:1;
   const pos=[],idx=[];
-  for(let k=0;k<=M;k++){ const y=k/M*h; for(let i=0;i<N;i++){ const t=i/N*2*PI; let ph=y/p-sg*t/(2*PI); ph-=Math.floor(ph); const rr=r-dp+dp*(1-Math.abs(2*ph-1)); pos.push(rr*Math.cos(t),y,-rr*Math.sin(t)); } }
+  for(let k=0;k<=M;k++){ const y=k/M*h; for(let i=0;i<N;i++){ const t=i/N*2*PI; let ph=y/p-sg*t/(2*PI); ph-=Math.floor(ph); const rr=r-dp+dp*(1-Math.abs(2*ph-1))-y*(th.tp||0); pos.push(rr*Math.cos(t),y,-rr*Math.sin(t)); } }
   for(let k=0;k<M;k++) for(let i=0;i<N;i++){ const a=k*N+i,b=k*N+(i+1)%N,c=(k+1)*N+(i+1)%N,d=(k+1)*N+i; idx.push(a,b,c,a,c,d); }
   const cap=(row,y,up)=>{ const base=pos.length/3; pos.push(0,y,0); for(let i=0;i<N;i++){const j=(row*N+i)*3;pos.push(pos[j],pos[j+1],pos[j+2]);} for(let i=0;i<N;i++){const a=base+1+i,b=base+1+(i+1)%N; up?idx.push(base,a,b):idx.push(base,b,a);} };
   cap(0,0,false); cap(M,h,true);
@@ -4492,7 +4492,7 @@ const hidden=o=>o.hidden||(o.gid&&grpById(o.gid)?.hidden)||(o.tag&&tags.find(t=>
 const members=gid=>objs.filter(o=>o.gid===gid).map(o=>o.id);
 const idsFor=o=>o.gid&&o.gid!==openGroup?members(o.gid):[o.id];
 const TYPE={img:['Image','Image'],box:['Rectangle','Box'],cyl:['Circle','Cylinder'],poly:['Face','Solid'],mesh:['Solid','Solid'],path:['Path','Path']};
-const nameOf=o=>o.name||`${TYPE[o.type][o.h>=FLAT?1:0]}${o.th?' (threaded)':''} ${o.id}`;
+const nameOf=o=>o.name||`${TYPE[o.type][o.h>=FLAT?1:0]}${o.th?` (${o.th.std||'threaded'})`:''} ${o.id}`;
 
 /* geometry cache */
 const gcache=new Map();
@@ -4674,7 +4674,7 @@ const HINTS={
 };
 const VL={line:'Length',arc:'Bulge',rect:'Dimensions',circle:'Radius',push:'Distance',offset:'Distance',move:'Distance',rotate:'Angle',scale:'Scale',tape:'Length',dim:'Offset'};
 let tool='select', T={phase:0}, axisLock='', copyMode=false;
-const opts={tapeLeave:'pt',showGuides:true,paint:'#c9b79c',fside:'out',falign:'above',chk:'ch',chs:0.05,che:'all',chm:'obj',thp:0.1,thd:0.06,thh:'R'};
+const opts={ths:'mc',thz:14,thset:true,tapeLeave:'pt',showGuides:true,paint:'#c9b79c',fside:'out',falign:'above',chk:'ch',chs:0.05,che:'all',chm:'obj',thp:0.1,thd:0.06,thh:'R'};
 
 function setTool(t){
   const keep=T.pts&&['line','arc'].includes(tool)&&['line','arc'].includes(t); if(keep){ delete T.ae; clearPreview(); } else cancelTool(); tool=t; lastOp=null; setHover(null);
@@ -5289,6 +5289,32 @@ function followClick(){
   });
 }
 
+/* standard thread charts: ISO 261 metric, ASME B1.1 unified, BS 84 Whitworth, ISO 228 / ISO 7 pipe, ASME B1.20.1 NPT */
+const IN=0.0254, MM=0.001;
+const frac=s=>s.split(/[- ]/).reduce((a,x)=>a+(x.includes('/')?x.split('/').reduce((n,d)=>n/d):+x),0);
+const MET_C=[[1,.25],[1.2,.25],[1.4,.3],[1.6,.35],[1.8,.35],[2,.4],[2.5,.45],[3,.5],[3.5,.6],[4,.7],[5,.8],[6,1],[7,1],[8,1.25],[10,1.5],[12,1.75],[14,2],[16,2],[18,2.5],[20,2.5],[22,2.5],[24,3],[27,3],[30,3.5],[33,3.5],[36,4],[39,4],[42,4.5],[45,4.5],[48,5],[52,5],[56,5.5],[60,5.5],[64,6]];
+const MET_F={1:[.2],1.2:[.2],1.4:[.2],1.6:[.2],1.8:[.2],2:[.25],2.5:[.35],3:[.35],3.5:[.35],4:[.5],5:[.5],6:[.75],7:[.75],8:[1,.75],10:[1.25,1,.75],12:[1.5,1.25,1],14:[1.5,1.25,1],16:[1.5,1],18:[2,1.5,1],20:[2,1.5,1],22:[2,1.5,1],24:[2,1.5,1],27:[2,1.5,1],30:[3,2,1.5,1],33:[3,2,1.5],36:[3,2,1.5],39:[3,2,1.5],42:[4,3,2,1.5],45:[4,3,2,1.5],48:[4,3,2,1.5],52:[4,3,2,1.5],56:[4,3,2,1.5],60:[4,3,2,1.5],64:[4,3,2,1.5]};
+// unified inch: size, major diameter (in), UNC, UNF, UNEF threads per inch
+const UN=[['#0',.06,0,80,0],['#1',.073,64,72,0],['#2',.086,56,64,0],['#3',.099,48,56,0],['#4',.112,40,48,0],['#5',.125,40,44,0],['#6',.138,32,40,0],['#8',.164,32,36,0],['#10',.19,24,32,0],['#12',.216,24,28,32],['1/4',.25,20,28,32],['5/16',.3125,18,24,32],['3/8',.375,16,24,32],['7/16',.4375,14,20,28],['1/2',.5,13,20,28],['9/16',.5625,12,18,24],['5/8',.625,11,18,24],['11/16',.6875,0,0,24],['3/4',.75,10,16,20],['13/16',.8125,0,0,20],['7/8',.875,9,14,20],['15/16',.9375,0,0,20],['1',1,8,12,20],['1-1/16',1.0625,0,0,18],['1-1/8',1.125,7,12,18],['1-3/16',1.1875,0,0,18],['1-1/4',1.25,7,12,18],['1-5/16',1.3125,0,0,18],['1-3/8',1.375,6,12,18],['1-7/16',1.4375,0,0,18],['1-1/2',1.5,6,12,18],['1-9/16',1.5625,0,0,18],['1-5/8',1.625,0,0,18],['1-11/16',1.6875,0,0,18],['1-3/4',1.75,5,0,0],['2',2,4.5,0,0]];
+const BSW=[['1/16',60],['3/32',48],['1/8',40],['3/16',24],['1/4',20],['5/16',18],['3/8',16],['7/16',14],['1/2',12],['9/16',12],['5/8',11],['11/16',11],['3/4',10],['7/8',9],['1',8],['1-1/8',7],['1-1/4',7],['1-1/2',6],['1-3/4',5],['2',4.5]];
+const BSF=[['3/16',32],['7/32',28],['1/4',26],['5/16',22],['3/8',20],['7/16',18],['1/2',16],['9/16',16],['5/8',14],['11/16',14],['3/4',12],['7/8',11],['1',10],['1-1/8',9],['1-1/4',9],['1-1/2',8]];
+const BSP=[['1/16',7.723,28],['1/8',9.728,28],['1/4',13.157,19],['3/8',16.662,19],['1/2',20.955,14],['5/8',22.911,14],['3/4',26.441,14],['1',33.249,11],['1-1/4',41.910,11],['1-1/2',47.803,11],['2',59.614,11],['2-1/2',75.184,11],['3',87.884,11]];
+const NPT=[['1/16',.3125,27],['1/8',.405,27],['1/4',.54,18],['3/8',.675,18],['1/2',.84,14],['3/4',1.05,14],['1',1.315,11.5],['1-1/4',1.66,11.5],['1-1/2',1.9,11.5],['2',2.375,11.5],['2-1/2',2.875,8],['3',3.5,8],['3-1/2',4,8],['4',4.5,8]];
+const V60=0.61343, W55=0.640327; // external thread height as a share of pitch
+const THREADS={
+  mc:{name:'ISO metric coarse',sizes:MET_C.map(([d,p])=>({label:`M${d} × ${p}`,d:d*MM,p:p*MM,k:V60}))},
+  mf:{name:'ISO metric fine',sizes:MET_C.flatMap(([d])=>(MET_F[d]||[]).map(p=>({label:`M${d} × ${p}`,d:d*MM,p:p*MM,k:V60})))},
+  unc:{name:'UNC (unified coarse)',sizes:UN.filter(u=>u[2]).map(u=>({label:`${u[0]}-${u[2]} UNC`,d:u[1]*IN,p:IN/u[2],k:V60}))},
+  unf:{name:'UNF (unified fine)',sizes:UN.filter(u=>u[3]).map(u=>({label:`${u[0]}-${u[3]} UNF`,d:u[1]*IN,p:IN/u[3],k:V60}))},
+  unef:{name:'UNEF (unified extra fine)',sizes:UN.filter(u=>u[4]).map(u=>({label:`${u[0]}-${u[4]} UNEF`,d:u[1]*IN,p:IN/u[4],k:V60}))},
+  bsw:{name:'BSW (Whitworth coarse)',sizes:BSW.map(([s2,t])=>({label:`${s2}" BSW, ${t} TPI`,d:frac(s2)*IN,p:IN/t,k:W55}))},
+  bsf:{name:'BSF (British fine)',sizes:BSF.map(([s2,t])=>({label:`${s2}" BSF, ${t} TPI`,d:frac(s2)*IN,p:IN/t,k:W55}))},
+  bspp:{name:'BSPP / G (British pipe, parallel)',sizes:BSP.map(([s2,d,t])=>({label:`G ${s2}, ${t} TPI`,d:d*MM,p:IN/t,k:W55}))},
+  bspt:{name:'BSPT / R (British pipe, tapered)',sizes:BSP.map(([s2,d,t])=>({label:`R ${s2}, ${t} TPI`,d:d*MM,p:IN/t,k:W55,taper:true}))},
+  npt:{name:'NPT (US pipe, tapered)',sizes:NPT.map(([s2,d,t])=>({label:`${s2}-${t} NPT`,d:d*IN,p:IN/t,k:0.8,taper:true}))}
+};
+const curThread=()=>opts.ths==='custom'?null:THREADS[opts.ths]?.sizes[opts.thz]||null;
+
 /* chamfer & thread */
 function pickEdge(){
   const h=pickFace(); if(!h) return null; const m=h.object, ls=m.children[0]; if(!ls) return null;
@@ -5391,11 +5417,21 @@ function chamferClick(){
   if(o.type==='cyl'&&ed.e==='v'){ ed.e='tb'; toast('Cylinders have no straight side edges, so both ends were done'); }
   snapshot(); o.ed=ed; delete o.th; rebuild();
 }
+function applyThread(o){
+  const t=curThread();
+  if(t){ if(opts.thset) o.r=t.d/2; o.th={p:t.p,d:Math.min(t.p*t.k,o.r*0.45),hand:opts.thh,std:t.label,...(t.taper?{tp:1/32}:{})}; }
+  else o.th={p:opts.thp,d:Math.min(opts.thd,o.r*0.45),hand:opts.thh};
+  delete o.ed;
+}
+function threadMsg(n){ const t=curThread(); return t?`${t.label} applied${n>1?` to ${n} cylinders`:''}${opts.thset?` · ⌀ ${fmt(t.d)}`:''}`:`Thread applied${n>1?` to ${n} cylinders`:''}`; }
 function threadClick(){
   const h=pickFace(); if(!h) return; const o=objById(h.object.userData.id);
   if(!(o.type==='cyl'&&isSolid(o))) return toast('Threads go on cylinders');
-  snapshot(); o.th={p:opts.thp,d:Math.min(opts.thd,o.r*0.45),hand:opts.thh}; delete o.ed; rebuild();
-  if(opts.thd>o.r*0.45) toast('Depth reduced to fit this cylinder');
+  snapshot(); applyThread(o); rebuild(); toast(threadMsg(1));
+}
+function threadSelected(){
+  const cs=[...sel].map(objById).filter(o=>o&&o.type==='cyl'&&isSolid(o)); if(!cs.length) return toast('Select one or more cylinders first (the Outliner is handy for small parts)');
+  snapshot(); cs.forEach(applyThread); rebuild(); toast(threadMsg(cs.length));
 }
 
 /* booleans, groups, transforms */
@@ -5710,7 +5746,11 @@ function toolPanel(){
   if(tool==='paint') return `<h2>Paint bucket</h2><p class="muted">Pick a color or a material, then click objects.</p>${sw(opts.paint,'paint')}<div class="row"><label for="pc">Custom</label><input type="color" id="pc" value="${opts.paint.startsWith('#')?opts.paint:'#c9b79c'}"></div>`;
   if(tool==='follow') return `<h2>Follow Me</h2><p class="muted">Draw the profile as a flat face, on the ground or on a wall facing you: its left edge sits on the path, right points outward, up is height. ${T.prof?'<b>Profile chosen</b> · now click the path.':'Click the profile first.'}</p><h3>Profile goes</h3>${segc('fside',[['out','Outside path'],['in','Inside path']])}<h3>Profile sits</h3>${segc('falign',[['above','On top of path'],['below','Hangs below path']])}`;
   if(tool==='chamfer') return `<h2>Chamfer & round</h2>${segc('chk',[['ch','Chamfer'],['rd','Round']])}${inp('o_chs',opts.chk==='rd'?'Radius':'Size',num(opts.chs),'data-optn="chs"')}<h3>Apply to</h3>${segc('chm',[['obj','Whole object'],['edge','One edge']])}${opts.chm==='obj'?`<h3>Edges</h3>${segc('che',[['v','Side edges'],['tb','Both ends'],['all','All']])}<p class="muted">Click a box, cylinder or pulled shape. Applying again replaces the old edge. Cut or joined solids always use one edge at a time.</p>`:'<p class="muted">Hover an edge until it lights up orange, then click. Works on any solid, including cut and joined ones. Inside corners get filled, and round rims (hole edges, cylinder tops, the base of a post) are done all the way round in one click.</p>'}`;
-  if(tool==='thread') return `<h2>Thread</h2><p class="muted">Then click a cylinder. Its radius is the outside of the thread.</p>${inp('o_thp','Pitch',num(opts.thp),'data-optn="thp"')}${inp('o_thd','Depth',num(opts.thd),'data-optn="thd"')}<h3>Hand</h3>${segc('thh',[['R','Right-hand'],['L','Left-hand']])}`;
+  if(tool==='thread'){ const t=curThread(), sel2=`height:36px;border:1px solid var(--line);border-radius:7px;background:var(--bg);font-size:16px;padding:0 6px;width:100%`;
+    let h=`<h2>Thread</h2><div class="row"><label for="thStd">Standard</label><select id="thStd" style="${sel2}"><option value="custom" ${opts.ths==='custom'?'selected':''}>Custom pitch</option>${Object.entries(THREADS).map(([k,v])=>`<option value="${k}" ${opts.ths===k?'selected':''}>${v.name}</option>`).join('')}</select></div>`;
+    if(t){ h+=`<div class="row"><label for="thSize">Size</label><select id="thSize" style="${sel2}">${THREADS[opts.ths].sizes.map((z,i)=>`<option value="${i}" ${i===opts.thz?'selected':''}>${esc(z.label)}</option>`).join('')}</select></div><p class="muted">Major ⌀ ${fmt(t.d)} · pitch ${fmt(t.p)} · depth ${fmt(t.p*t.k)}${t.taper?' · tapers 1 in 16':''}</p><label class="muted" style="display:flex;gap:8px;align-items:center;margin:4px 0 10px"><input type="checkbox" id="thSet" ${opts.thset?'checked':''}> Set the cylinder to this diameter</label>`; }
+    else h+=inp('o_thp','Pitch',num(opts.thp),'data-optn="thp"')+inp('o_thd','Depth',num(opts.thd),'data-optn="thd"');
+    return h+`<h3>Hand</h3>${segc('thh',[['R','Right-hand'],['L','Left-hand']])}<div class="acts"><button class="btn pri" data-a="thapply">Apply to selected cylinders</button></div><p class="muted">Or click a cylinder. To make a threaded hole, subtract a threaded cylinder from a solid.</p>`; }
   if(tool==='tape') return `<h2>Tape measure</h2><p class="muted">Click two points. Drawing tools snap to guides.</p><h3>Leave behind</h3>${segc('tapeLeave',[['none','Nothing'],['pt','Guide point'],['line','Guide line']])}<div class="acts"><button class="btn" data-a="gshow">${opts.showGuides?'Hide':'Show'} guides</button><button class="btn danger" data-a="gclear" ${guides.length?'':'disabled'}>Delete all guides (${guides.length})</button></div>`;
   if(tool==='rotate') return `<h2>Rotate</h2><p class="muted">Pick the axis to rotate around, then click an object and swing it.</p><div class="seg">${[['','Blue · turn'],['x','Red · tilt'],['z','Green · tilt']].map(([v,l])=>`<button data-lock="${v}" aria-pressed="${axisLock===v||(!axisLock&&v==='')}">${l}</button>`).join('')}</div>`;
   return '';
@@ -5775,6 +5815,9 @@ $('#panel').addEventListener('change',e=>{
   if(t.dataset.scenename){ const sc=scenes.find(x=>x.id===+t.dataset.scenename); if(sc){ sc.name=t.value.trim().slice(0,30)||sc.name; renderScenes(); persist(); } return; }
   if(t.id==='otag'){ snapshot(); let id=+t.value; if(t.value==='new') id=newTag().id; list.forEach(o=>{ if(id) o.tag=id; else delete o.tag; }); return rebuild(); }
   if(t.dataset.tagname){ const tg=tags.find(x=>x.id===+t.dataset.tagname); if(tg){ snapshot(); tg.name=t.value.trim().slice(0,40)||tg.name; rebuild(); } return; }
+  if(t.id==='thStd'){ opts.ths=t.value; opts.thz=0; if(opts.ths==='mc'||opts.ths==='mf'){ const k=THREADS[opts.ths].sizes.findIndex(z=>z.label.startsWith('M10 ')); if(k>=0) opts.thz=k; } return renderPanel(); }
+  if(t.id==='thSize'){ opts.thz=+t.value; return renderPanel(); }
+  if(t.id==='thSet'){ opts.thset=t.checked; return; }
   if(t.dataset.optn){ const v=parseLen(t.value); if(!(v>0)){ toast('Type a size above zero'); return renderPanel(); } opts[t.dataset.optn]=v; return; }
   if(t.id==='oname'&&list.length===1){ snapshot(); list[0].name=t.value.trim().slice(0,60)||undefined; return rebuild(); }
   if(t.id==='gname'){ const g=grpById(list[0]?.gid); if(g){ snapshot(); g.name=t.value.trim().slice(0,60)||g.name; rebuild(); } return; }
@@ -5789,7 +5832,7 @@ $('#panel').addEventListener('change',e=>{
     else if(k==='zz') o.z=-v; else if(k==='h') o.h=v<FLAT?0:Math.abs(v);
     else if(k==='seg') o.seg=Math.max(3,Math.min(96,v));
     else if(k==='ed.s') o.ed.s=Math.max(MIN,Math.abs(v));
-    else if(k==='th.p') o.th.p=Math.max(MIN,Math.abs(v)); else if(k==='th.d') o.th.d=Math.min(Math.abs(v),o.r*0.45);
+    else if(k==='th.p'){ o.th.p=Math.max(MIN,Math.abs(v)); delete o.th.std; } else if(k==='th.d'){ o.th.d=Math.min(Math.abs(v),o.r*0.45); delete o.th.std; }
     else if(k==='w'&&o.type==='img'){ const ar=o.d/o.w; o.w=Math.max(MIN,Math.abs(v)); o.d=o.w*ar; }
     else if(k==='w'||k==='d'||k==='r') o[k]=Math.max(MIN,Math.abs(v)); else o[k]=v;
     rebuild();
@@ -5814,6 +5857,7 @@ function act(a){
   switch(a){
     case 'undo': return undo(); case 'redo': return redo(); case 'del': return delSel(); case 'push': return setTool('push');
     case 'newtag': { snapshot(); const t=newTag(); if(ids.length) ids.forEach(i=>objById(i).tag=t.id); rebuild(); setTimeout(()=>{ const inp=document.querySelector(`[data-tagname="${t.id}"]`); inp?.focus(); inp?.select(); },30); return toast(ids.length?`${t.name} made and given to the selection`:`${t.name} made`); }
+    case 'thapply': return threadSelected();
     case 'gshow': opts.showGuides=!opts.showGuides; renderGuides(); return renderPanel();
     case 'gclear': snapshot(); guides=[]; renderGuides(); persist(); renderPanel(); return toast('Guides deleted');
     case 'delnote': return selNote&&delNote(selNote);
@@ -5835,13 +5879,16 @@ $('#bOL').onclick=()=>{ const on=document.body.classList.toggle('olopen'); $('#b
 
 /* ---------- views & section ---------- */
 function bounds(){ const b=new THREE.Box3(); meshes.concat(lines).forEach(m=>b.expandByObject(m)); if(b.isEmpty()) b.set(V3(-4,0,-4),V3(4,2,4)); return b; }
+// keep the camera's clipping range in step with the zoom, so tiny parts and big sites both draw cleanly
+function fitClip(){ const d=camera.position.distanceTo(controls.target); persp.near=Math.max(1e-4,d/2000); persp.far=Math.max(100,d*400); persp.updateProjectionMatrix(); }
+controls.addEventListener('change',fitClip);
 function view(dir){
-  const b=bounds(), c=b.getCenter(V3()), r=Math.max(b.getSize(V3()).length()/2,1.5);
+  const b=bounds(), c=b.getCenter(V3()), r=Math.max(b.getSize(V3()).length()/2,0.004);
   dir=(dir||camera.position.clone().sub(controls.target)).clone().normalize();
   let dist=r/Math.sin(THREE.MathUtils.degToRad(persp.fov/2)); if(aspect<1) dist/=aspect;
   camera.position.copy(c).addScaledVector(dir,dist*1.05); controls.target.copy(c);
   if(camera===ortho){ setOrthoH(2*dist*1.05*Math.tan(THREE.MathUtils.degToRad(persp.fov/2))); ortho.zoom=1; ortho.updateProjectionMatrix(); }
-  controls.update();
+  controls.update(); fitClip();
 }
 /* sun and shadows */
 const MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -5852,7 +5899,7 @@ function updateSun(){
   const alt=Math.asin(Math.sin(lat)*Math.sin(dec)+Math.cos(lat)*Math.cos(dec)*Math.cos(H));
   const az=Math.atan2(Math.sin(H),Math.cos(H)*Math.sin(lat)-Math.tan(dec)*Math.cos(lat)); // from south, toward west
   const dir=V3(-Math.sin(az)*Math.cos(alt),Math.sin(alt),Math.cos(az)*Math.cos(alt)).applyAxisAngle(V3(0,1,0),-sunS.north*D2R);
-  const b=bounds(), c=b.getCenter(V3()), r=Math.max(b.getSize(V3()).length()*0.75,10);
+  const b=bounds(), c=b.getCenter(V3()), r=Math.max(b.getSize(V3()).length()*0.75,0.05);
   sun.target.position.copy(c); sun.target.updateMatrixWorld(); sun.position.copy(c).addScaledVector(dir,r*2);
   Object.assign(sun.shadow.camera,{left:-r,right:r,top:r,bottom:-r,near:0.5,far:r*4}); sun.shadow.camera.updateProjectionMatrix();
   const up=Math.sin(alt); sun.intensity=up>0?2.3*Math.min(1,up*3+0.15):0; sun.castShadow=sunS.on&&up>0;
@@ -5924,6 +5971,7 @@ function sanitize(d){
     if(q.name!=null) q.name=String(q.name).slice(0,60); if(q.mid==null&&q.type==='mesh') q.mid=uid();
     if(q.ed&&!(ok(q.ed.s)&&['ch','rd'].includes(q.ed.k)&&['v','tb','all'].includes(q.ed.e))) delete q.ed;
     if(q.th&&!(ok(q.th.p)&&ok(q.th.d))) delete q.th;
+    if(q.th){ if(q.th.std!=null) q.th.std=String(q.th.std).slice(0,40); if(q.th.tp!=null&&!ok(q.th.tp)) delete q.th.tp; }
     if(q.gid&&!gs2.some(g=>g.id===q.gid)) delete q.gid;
     if(q.ci!=null&&!ok(q.ci)) delete q.ci;
     if(q.mat!=null&&!MATS[q.mat]) delete q.mat;

@@ -10,7 +10,7 @@ A browser-based 3D modeler in the spirit of SketchUp. It's a single static page 
 - Union, Subtract and Intersect
 - Follow Me sweeps, Offset, Move/Copy with arrays, Rotate on any axis, Flip, and a Scale tool with handles for even scaling or one-way stretching
 - Chamfer and round: whole objects, single edges, inside corners, and whole rims (countersinks)
-- Screw threads on cylinders (subtract one from a solid to tap a hole)
+- Screw threads on cylinders with standard presets: ISO metric coarse and fine, UNC, UNF, UNEF, BSW, BSF, BSPP, BSPT and NPT (tapered pipe threads taper 1 in 16); subtract one from a solid to tap a hole
 - Saved dimension labels that follow the unit setting
 - Guide points and guide lines from the Tape tool, with snapping; text notes with leader lines
 - Components: linked copies that update together when one is edited

@@ -453,6 +453,7 @@ function vertsOf(o){
   return out;
 }
 function rebuild(save=true,panel=true){
+  if(save) syncAll();
   hov=null; const used=new Set();
   for(const m of [...meshes,...lines]) m.material.dispose();
   world.clear(); meshes=[]; lines=[]; verts=[];
@@ -658,7 +659,7 @@ el.addEventListener('pointerleave',()=>{ if(!T.phase){showSnap(null);setHover(nu
 el.addEventListener('dblclick',e=>{
   setRay(e);
   if(tool==='line'||tool==='arc') return finishPath();
-  if(tool==='select'){ const h=pickAny(), o=h&&objById(h.object.userData.id); if(o&&o.gid){ openGroup=o.gid; sel=new Set([o.id]); rebuild(false); hint('Editing inside '+grpById(o.gid).name+' · Esc or click outside to close'); } }
+  if(tool==='select'){ const h=pickAny(), o=h&&objById(h.object.userData.id); if(o&&o.gid){ openGroup=o.gid; sel=new Set([o.id]); rebuild(false); hint(editHint(o.gid)); } }
 });
 controls.addEventListener('start',()=>{showSnap(null);showTip(null);});
 
@@ -1019,7 +1020,7 @@ function commitOffset(){
 function cloneObjs(ids){
   const gmap={};
   return ids.map(i=>{ const o=clone(objById(i)); o.id=nextId++; delete o.host;
-    if(o.gid&&o.gid!==openGroup){ if(!gmap[o.gid]){ const g0=grpById(o.gid), ng={id:nextGid++,name:(g0?.name||'Group')+' copy'}; groups.push(ng); gmap[o.gid]=ng.id; } o.gid=gmap[o.gid]; }
+    if(o.gid&&o.gid!==openGroup){ if(!gmap[o.gid]){ const g0=grpById(o.gid), ng={id:nextGid++,name:(g0?.name||'Group')+(g0?.cid?'':' copy'),...(g0?.cid?{cid:g0.cid}:{})}; groups.push(ng); gmap[o.gid]=ng.id; } o.gid=gmap[o.gid]; }
     return o; });
 }
 function applyMove(orig,d){ for(const g of orig){const o=objById(g.id); if(o){o.x=g.x+d.x;o.y=g.y+d.y;o.z=g.z+d.z;}} }
@@ -1245,6 +1246,45 @@ function boolean(op){
     toast({union:'Joined',subtract:'Subtracted',intersect:'Intersected'}[op]+` ${list.length} solids`);
   });
 }
+const M4=o=>new THREE.Matrix4().compose(P(o),Q(o),V3(1,1,1));
+const editHint=gid=>{ const g=grpById(gid), n=copiesOf(g); return 'Editing inside '+g.name+(g.cid&&n>1?` · changes update all ${n} copies`:'')+' · Esc or click outside to close'; };
+const copiesOf=g=>g&&g.cid?groups.filter(x=>x.cid===g.cid).length:0;
+// edits inside one copy of a component are rebuilt into every other copy, relative to each copy's anchor part
+function syncComponent(gid){
+  const g=grpById(gid); if(!g||!g.cid) return;
+  const src=objs.filter(o=>o.gid===gid); if(!src.length) return;
+  let next=src.reduce((m,o)=>Math.max(m,o.ci??-1),-1)+1; src.forEach(o=>{ if(o.ci==null) o.ci=next++; });
+  src.sort((a,b)=>a.ci-b.ci); const anchor=src[0], invA=M4(anchor).invert(), locals=src.map(o=>({o,L:invA.clone().multiply(M4(o))}));
+  for(const other of groups.filter(x=>x.cid===g.cid&&x.id!==gid)){
+    const om=objs.filter(o=>o.gid===other.id).sort((a,b)=>a.ci-b.ci), oa=om.find(o=>o.ci===anchor.ci)||om[0]; if(!oa) continue;
+    const F=M4(oa); objs=objs.filter(o=>o.gid!==other.id);
+    for(const {o,L} of locals){ const c=clone(o); c.id=nextId++; c.gid=other.id; delete c.host; const p=V3(),q=new THREE.Quaternion(),sc=V3(); F.clone().multiply(L).decompose(p,q,sc); setP(c,p); c.q=q.toArray().map(r5); objs.push(c); }
+  }
+}
+// after any change, find a copy whose contents differ from the rest and spread it to the others
+const compSig=new Map();
+function instSig(gid){
+  const ms=objs.filter(o=>o.gid===gid); if(!ms.length) return null;
+  let next=ms.reduce((m,o)=>Math.max(m,o.ci??-1),-1)+1; ms.forEach(o=>{ if(o.ci==null) o.ci=next++; });
+  ms.sort((a,b)=>a.ci-b.ci); const invA=M4(ms[0]).invert();
+  return ms.map(o=>[o.ci,gkey(o),o.color,invA.clone().multiply(M4(o)).elements.map(v=>Math.round(v*1e4)).join(',')].join(';')).join('|');
+}
+function syncAll(){
+  const byC=new Map(); groups.forEach(g=>{ if(g.cid) (byC.get(g.cid)||byC.set(g.cid,[]).get(g.cid)).push(g.id); });
+  for(const [cid,gids] of byC){
+    const sigs=gids.map(instSig), prev=compSig.get(cid);
+    let src=openGroup&&gids.includes(openGroup)?openGroup:null;
+    if(src==null&&prev!=null){ const i=sigs.findIndex(x=>x!==prev); if(i>=0) src=gids[i]; }
+    if(src!=null){ const ss=sigs[gids.indexOf(src)]; if(sigs.some(x=>x!==ss)) syncComponent(src); }
+    compSig.set(cid,instSig(src??gids[0]));
+  }
+}
+function makeComponent(){
+  if(!sel.size) return toast('Select objects to make a component'); snapshot();
+  const cid=groups.reduce((m,g)=>Math.max(m,g.cid||0),0)+1, g={id:nextGid++,name:'Component '+cid,cid}; groups.push(g);
+  [...sel].forEach((i,k)=>{ const o=objById(i); o.gid=g.id; o.ci=k; }); openGroup=null; prune(); rebuild(); toast(g.name+' made. Copies you make of it stay linked.');
+}
+function makeUnique(){ const g=grpById(objById([...sel][0])?.gid); if(!g?.cid) return; snapshot(); g.cid=groups.reduce((m,x)=>Math.max(m,x.cid||0),0)+1; g.name=g.name.replace(/ copy$/,'')+' (unique)'; rebuild(); toast('This copy is no longer linked'); }
 function makeGroup(){
   if(!sel.size) return toast('Select objects to group'); snapshot();
   const g={id:nextGid++,name:'Group '+(groups.length+1)}; groups.push(g);
@@ -1397,6 +1437,7 @@ addEventListener('keydown',e=>{
   if(mod&&k.toLowerCase()==='y'){e.preventDefault(); redo(); return;}
   if(mod&&k.toLowerCase()==='a'){e.preventDefault(); sel=new Set(objs.filter(o=>!hidden(o)).map(o=>o.id)); rebuild(false); return;}
   if(mod&&k.toLowerCase()==='g'){e.preventDefault(); e.shiftKey?ungroup():makeGroup(); return;}
+  if(mod&&e.shiftKey&&k.toLowerCase()==='c'){e.preventDefault(); return makeComponent();}
   if(mod||e.altKey) return;
   if(k==='Escape'){ if(!T.phase&&openGroup){ openGroup=null; sel.clear(); rebuild(false); hint(HINTS[tool]); return; } return cancelTool(); }
   if(k==='Enter'&&(tool==='line'||tool==='arc')&&T.pts) return finishPath();
@@ -1419,7 +1460,7 @@ const PAL=['#e9e6df','#ffffff','#d9c5a0','#c9b79c','#b5651d','#a0522d','#8d99ae'
 const sw=(cur,ctx)=>`<div class="sw" data-sw="${ctx}">${PAL.map(c=>`<button data-c="${c}" style="background:${c}" aria-label="Color ${c}" aria-pressed="${c===cur}"></button>`).join('')}</div>`;
 const segc=(key,items)=>`<div class="seg">${items.map(([v,l])=>`<button data-opt="${key}" data-v="${v}" aria-pressed="${opts[key]===v}">${l}</button>`).join('')}</div>`;
 const inp=(id,label,value,attr='')=>`<div class="row"><label for="${id}">${label}</label><input id="${id}" ${attr} inputmode="decimal" value="${value}"></div>`;
-const KEYS=[['Space','Select'],['L','Line'],['A','Arc'],['R','Rectangle'],['C','Circle'],['P','Push/Pull'],['F','Offset'],['W','Follow Me'],['M','Move'],['Q','Rotate'],['K','Chamfer'],['J','Thread'],['B','Paint'],['T','Tape'],['D','Dimension'],['E','Eraser'],['O','Orbit'],['G / Shift+G','Group / ungroup'],['H / Shift+H','Hide / show all'],['X','Section cut'],['Shift+Z','Fit view'],['Ctrl+Z','Undo'],['↑ → ←','Axis lock']];
+const KEYS=[['Space','Select'],['L','Line'],['A','Arc'],['R','Rectangle'],['C','Circle'],['P','Push/Pull'],['F','Offset'],['W','Follow Me'],['M','Move'],['Q','Rotate'],['K','Chamfer'],['J','Thread'],['B','Paint'],['T','Tape'],['D','Dimension'],['E','Eraser'],['O','Orbit'],['G / Shift+G','Group / ungroup'],['Ctrl+Shift+C','Make component'],['H / Shift+H','Hide / show all'],['X','Section cut'],['Shift+Z','Fit view'],['Ctrl+Z','Undo'],['↑ → ←','Axis lock']];
 const eul=o=>new THREE.Euler().setFromQuaternion(Q(o),'YXZ');
 const deg=r=>+((r*180/PI)%360).toFixed(2);
 function val(o,k){
@@ -1440,7 +1481,7 @@ function outliner(){
   let h=`<h2>Outliner</h2>`;
   if(!objs.length) return h+'<p class="muted">The model is empty.</p>';
   for(const g of groups){ const ms=objs.filter(o=>o.gid===g.id), on=ms.every(o=>sel.has(o.id));
-    h+=`<div class="oi grp${on?' on':''}${g.hidden?' off':''}" data-g="${g.id}"><button class="eye" data-eye="g${g.id}" aria-label="${g.hidden?'Show':'Hide'} ${esc(g.name)}">${g.hidden?EYEOFF:EYE}</button><span>${esc(g.name)}</span><small>${ms.length}</small></div>`+ms.map(o=>row(o,true)).join(''); }
+    h+=`<div class="oi grp${on?' on':''}${g.hidden?' off':''}" data-g="${g.id}"><button class="eye" data-eye="g${g.id}" aria-label="${g.hidden?'Show':'Hide'} ${esc(g.name)}">${g.hidden?EYEOFF:EYE}</button><span>${esc(g.name)}</span><small>${g.cid?'linked · ':''}${ms.length}</small></div>`+ms.map(o=>row(o,true)).join(''); }
   h+=objs.filter(o=>!o.gid).map(o=>row(o,false)).join('');
   if(objs.some(hidden)) h+=`<div class="acts"><button class="btn" data-a="showall">Show all</button></div>`;
   return h;
@@ -1452,7 +1493,8 @@ function renderPanel(){
   const wholeGroup=gids.length===1&&!openGroup&&members(gids[0]).length===list.length&&list.every(o=>o.gid===gids[0])?grpById(gids[0]):null;
   const xf=`<h3>Turn & tilt 90°</h3><div class="acts"><button class="btn" data-a="r90">Turn (blue)</button><button class="btn" data-a="tx90">Tilt red</button><button class="btn" data-a="tz90">Tilt green</button></div><div class="acts"><button class="btn" data-a="dup">Duplicate</button><button class="btn" data-a="flipx">Flip red</button><button class="btn" data-a="flipz">Flip green</button></div>${inp('scl','Scale %','100')}`;
   if(wholeGroup){
-    h+=`<h2>Group</h2><div class="row"><label for="gname">Name</label><input id="gname" value="${esc(wholeGroup.name)}"></div><p class="muted">${list.length} objects</p>${sw('', 'obj')}${list.filter(isSolid).length>1?`<h3>Combine</h3><div class="acts"><button class="btn" data-a="union">Union</button><button class="btn" data-a="subtract">Subtract</button><button class="btn" data-a="intersect">Intersect</button></div>`:''}<div class="acts"><button class="btn" data-a="open">Edit inside</button><button class="btn" data-a="ungroup">Ungroup</button><button class="btn" data-a="hide">Hide</button></div>${xf}<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
+    const nc=copiesOf(wholeGroup);
+    h+=`<h2>${wholeGroup.cid?'Component':'Group'}</h2><div class="row"><label for="gname">Name</label><input id="gname" value="${esc(wholeGroup.name)}"></div><p class="muted">${list.length} objects${wholeGroup.cid?` · ${nc} linked cop${nc===1?'y':'ies'} · edit inside any copy to change them all`:''}</p>${sw('', 'obj')}${list.filter(isSolid).length>1?`<h3>Combine</h3><div class="acts"><button class="btn" data-a="union">Union</button><button class="btn" data-a="subtract">Subtract</button><button class="btn" data-a="intersect">Intersect</button></div>`:''}<div class="acts"><button class="btn" data-a="open">Edit inside</button>${wholeGroup.cid?'<button class="btn" data-a="unique">Make unique</button><button class="btn" data-a="ungroup">Explode</button>':'<button class="btn" data-a="comp">Make component</button><button class="btn" data-a="ungroup">Ungroup</button>'}<button class="btn" data-a="hide">Hide</button></div>${xf}<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
   } else if(list.length===1){
     const o=list[0], F=[];
     if(o.type==='box') F.push(['w','Width'],['d','Depth']);
@@ -1464,10 +1506,10 @@ function renderPanel(){
     h+=`<h2>${esc(nameOf(o))}</h2><div class="row"><label for="oname">Name</label><input id="oname" value="${esc(o.name||'')}" placeholder="${esc(nameOf(o))}"></div><p class="muted">Sizes in ${UNITS[unit].s} · type a value and press Enter${o.type==='mesh'?' · height '+fmt(o.h):''}</p>`
      +F.map(([k,l])=>inp('f_'+k.replace('.','_'),l,val(o,k),`data-k="${k}"`)).join('')
      +(o.type==='path'?'':sw(o.color,'obj')+`<div class="row"><label for="oc">Custom color</label><input type="color" id="oc" value="${o.color}"></div>`)
-     +`<div class="acts">${o.h<FLAT&&o.type!=='path'?'<button class="btn pri" data-a="push">Push/Pull</button>':''}${o.ed?'<button class="btn" data-a="noed">Remove edge</button>':''}${o.th?`<button class="btn" data-a="hand">${o.th.hand==='L'?'Left':'Right'}-hand ⇄</button><button class="btn" data-a="noth">Remove thread</button>`:''}<button class="btn" data-a="group">Make group</button><button class="btn" data-a="hide">Hide</button></div>`+xf+`<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
+     +`<div class="acts">${o.h<FLAT&&o.type!=='path'?'<button class="btn pri" data-a="push">Push/Pull</button>':''}${o.ed?'<button class="btn" data-a="noed">Remove edge</button>':''}${o.th?`<button class="btn" data-a="hand">${o.th.hand==='L'?'Left':'Right'}-hand ⇄</button><button class="btn" data-a="noth">Remove thread</button>`:''}<button class="btn" data-a="group">Make group</button><button class="btn" data-a="comp">Make component</button><button class="btn" data-a="hide">Hide</button></div>`+xf+`<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
   } else if(list.length>1){
     const ns=list.filter(isSolid).length;
-    h+=`<h2>${list.length} objects</h2>${ns>1?`<p class="muted">Union joins solids, Subtract cuts the others out of the first one you picked, Intersect keeps only the overlap.</p><div class="acts"><button class="btn pri" data-a="union">Union</button><button class="btn pri" data-a="subtract">Subtract</button><button class="btn pri" data-a="intersect">Intersect</button></div>`:''}${sw('', 'obj')}<div class="acts"><button class="btn" data-a="group">Make group</button>${gids.length?'<button class="btn" data-a="ungroup">Ungroup</button>':''}<button class="btn" data-a="hide">Hide</button></div>${xf}<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
+    h+=`<h2>${list.length} objects</h2>${ns>1?`<p class="muted">Union joins solids, Subtract cuts the others out of the first one you picked, Intersect keeps only the overlap.</p><div class="acts"><button class="btn pri" data-a="union">Union</button><button class="btn pri" data-a="subtract">Subtract</button><button class="btn pri" data-a="intersect">Intersect</button></div>`:''}${sw('', 'obj')}<div class="acts"><button class="btn" data-a="group">Make group</button><button class="btn" data-a="comp">Make component</button>${gids.length?'<button class="btn" data-a="ungroup">Ungroup</button>':''}<button class="btn" data-a="hide">Hide</button></div>${xf}<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
   } else if(!h){
     h+=`<h2>Entity info</h2><p class="muted">Nothing selected.</p><details><summary class="muted" style="cursor:pointer">Keyboard shortcuts</summary><div class="keys">${KEYS.map(([a,b])=>`<kbd>${a}</kbd><span>${b}</span>`).join('')}</div></details>`;
   }
@@ -1508,9 +1550,9 @@ function act(a){
   const ids=[...sel];
   switch(a){
     case 'undo': return undo(); case 'redo': return redo(); case 'del': return delSel(); case 'push': return setTool('push');
-    case 'group': return makeGroup(); case 'ungroup': return ungroup(); case 'showall': return showAll();
+    case 'group': return makeGroup(); case 'comp': return makeComponent(); case 'unique': return makeUnique(); case 'ungroup': return ungroup(); case 'showall': return showAll();
     case 'hide': return ids.length?setHidden(ids,true):toast('Select something to hide');
-    case 'open': { const o=objById(ids[0]); openGroup=o.gid; sel=new Set([o.id]); rebuild(false); return hint('Editing inside '+grpById(o.gid).name+' · Esc or click outside to close'); }
+    case 'open': { const o=objById(ids[0]); openGroup=o.gid; sel=new Set([o.id]); rebuild(false); return hint(editHint(o.gid)); }
     case 'union': case 'subtract': case 'intersect': return boolean(a);
     case 'flipx': return flip('x'); case 'flipz': return flip('z');
     case 'noed': snapshot(); delete objById(ids[0]).ed; return rebuild();
@@ -1551,7 +1593,7 @@ function sanitize(d){
   const good=o=>o&&ok(o.x)&&ok(o.y)&&ok(o.z)&&ok(o.h)&&(
     o.type==='box'?ok(o.w)&&ok(o.d):o.type==='cyl'?ok(o.r):o.type==='poly'?Array.isArray(o.pts)&&o.pts.length>=3&&o.pts.every(p=>ok(p[0])&&ok(p[1])):
     o.type==='path'?Array.isArray(o.pts)&&o.pts.length>=2&&o.pts.every(p=>ok(p[0])&&ok(p[1])):o.type==='mesh'?Array.isArray(o.tri)&&o.tri.length%9===0&&o.tri.length>0:false);
-  const gs2=(Array.isArray(d.groups)?d.groups:[]).filter(g=>g&&ok(g.id)).map(g=>({id:g.id,name:String(g.name||'Group').slice(0,60),...(g.hidden?{hidden:true}:{})}));
+  const gs2=(Array.isArray(d.groups)?d.groups:[]).filter(g=>g&&ok(g.id)).map(g=>({id:g.id,name:String(g.name||'Group').slice(0,60),...(g.hidden?{hidden:true}:{}),...(ok(g.cid)?{cid:g.cid}:{})}));
   const kept=list.filter(good), idMap=new Map(kept.map((o,i)=>[o.id,i+1]));
   const objs2=kept.map((o,i)=>{ const q={...o,id:i+1,color:/^#[0-9a-f]{6}$/i.test(o.color)?o.color:DEF};
     if(!(Array.isArray(o.q)&&o.q.length===4&&o.q.every(ok))) q.q=new THREE.Quaternion().setFromAxisAngle(YL,ok(o.rot)?o.rot:0).toArray();
@@ -1560,6 +1602,7 @@ function sanitize(d){
     if(q.ed&&!(ok(q.ed.s)&&['ch','rd'].includes(q.ed.k)&&['v','tb','all'].includes(q.ed.e))) delete q.ed;
     if(q.th&&!(ok(q.th.p)&&ok(q.th.d))) delete q.th;
     if(q.gid&&!gs2.some(g=>g.id===q.gid)) delete q.gid;
+    if(q.ci!=null&&!ok(q.ci)) delete q.ci;
     if(q.host) q.host=idMap.get(q.host); if(!q.host) delete q.host;
     return q; });
   const dims2=(Array.isArray(d.dims)?d.dims:[]).filter(x=>x&&[x.a,x.b,x.o].every(v=>Array.isArray(v)&&v.length===3&&v.every(ok))).map((x,i)=>({id:i+1,a:x.a,b:x.b,o:x.o}));

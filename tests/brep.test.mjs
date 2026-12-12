@@ -62,3 +62,60 @@ b=new Brep(); rect(b,0,0,2,2); b.addLoop([[0,0,0],[2,0,0],[2,1,0],[0,1,0]]); ok(
 // 20 speed: 200 rectangles grid
 let t0=Date.now(); b=new Brep(); for(let i=0;i<10;i++) for(let k=0;k<10;k++) rect(b,i,k,i+1,k+1); ok(b.F.size===100,'100-cell grid makes 100 faces in '+(Date.now()-t0)+' ms');
 console.log(fails?fails+' FAILED':'ALL PASS');
+// 21 extract and merge back
+b=new Brep(); rect(b,0,0,2,2); rect(b,2,0,4,2); const f1=[...b.F.keys()][0];
+const g=b.extract([f1],[]); ok(g.F.size===1&&g.E.size===4&&b.F.size===1&&b.E.size===4,'grouping one face takes its 4 edges, the shared edge stays ('+b.E.size+')');
+b.merge(g); ok(b.F.size===2&&b.E.size===7,'exploding merges it back ('+b.F.size+' faces '+b.E.size+' edges)');
+// 22 merge: edges only (no face) stay faceless
+b=new Brep(); const g2=new Brep(); g2.addPath([[0,0,0],[1,0,0],[1,0,1],[0,0,1],[0,0,0]]); g2.deleteFaces([...g2.F.keys()]); b.merge(g2); ok(b.F.size===0&&b.E.size===4,'exploding bare edges does not add a face ('+b.F.size+')');
+// 23 transform
+b=new Brep(); rect(b,0,0,1,1); b.transformAll(p=>[p[0]+5,p[1],p[2]]); ok(b.findV([5,0,0])!=null&&b.F.size===1,'transform moves vertices');
+// 24 connected
+b=new Brep(); rect(b,0,0,1,1); rect(b,5,5,6,6); const c=b.connected([b.findV([0,0,0])]); ok(c.e.length===4&&c.f.length===1,'connected finds one rectangle');
+console.log(fails?fails+' FAILED':'ALL PASS');
+// ---- push / pull ----
+const vol=b=>{ let v=0; for(const f of b.F.keys()){ const t=b.triangulate(f); for(let i=0;i<t.length;i+=9){ const A=[t[i],t[i+1],t[i+2]],B=[t[i+3],t[i+4],t[i+5]],C=[t[i+6],t[i+7],t[i+8]]; v+=(A[0]*(B[1]*C[2]-B[2]*C[1])-A[1]*(B[0]*C[2]-B[2]*C[0])+A[2]*(B[0]*C[1]-B[1]*C[0]))/6; } } return +v.toFixed(6); };
+b=new Brep(); rect(b,0,0,2,1); let F0=[...b.F.keys()][0]; const up=b.F.get(F0).n[1]>0?1:-1;
+b.pushPull(F0,up*3); ok(b.F.size===6&&b.E.size===12,'pulling a free rectangle makes a box ('+b.F.size+' faces, '+b.E.size+' edges)');
+ok(Math.abs(vol(b))===6,'box volume 6 and faces point out ('+vol(b)+')');
+// push the top down: cap move
+let top=[...b.F].find(([i,f])=>f.n[1]>0.9)[0]; b.pushPull(top,-1); ok(b.F.size===6&&Math.abs(vol(b))===4,'pushing the top down shortens the box ('+vol(b)+')');
+// pull top up again
+top=[...b.F].find(([i,f])=>f.n[1]>0.9)[0]; b.pushPull(top,2); ok(Math.abs(vol(b))===8&&b.F.size===6,'pulling the top up lengthens it ('+vol(b)+')');
+// draw a rectangle on the top and push it in: pocket
+b.addLoop([[0.5,4,0.25],[1.5,4,0.25],[1.5,4,0.75],[0.5,4,0.75]]); ok(b.F.size===7,'rectangle on top splits the top face ('+b.F.size+')');
+let pk=[...b.F].find(([i,f])=>f.n[1]>0.9&&f.loops.length===1&&Math.abs(b.P(f.loops[0][0])[0]-1)<0.6&&f.loops[0].every(v=>b.P(v)[0]>0.4&&b.P(v)[0]<1.6))[0];
+b.pushPull(pk,-1); ok(Math.abs(vol(b)-(8-0.5))<1e-6,'pushing it in makes a pocket ('+vol(b)+', '+b.F.size+' faces)');
+// push the pocket floor through to the bottom: hole
+pk=[...b.F].find(([i,f])=>f.n[1]>0.9&&Math.abs(b.P(f.loops[0][0])[1]-3)<1e-9)[0];
+const r2=b.pushPull(pk,-3); ok(Math.abs(vol(b)-(8-2))<1e-6,'pushing to the bottom cuts a hole through ('+vol(b)+', '+b.F.size+' faces)');
+const bottom=[...b.F].find(([i,f])=>f.n[1]<-0.9); ok(bottom&&bottom[1].loops.length===2,'bottom face now has a hole');
+// circle → cylinder with soft sides
+b=new Brep(); const cc2=[]; for(let i=0;i<24;i++){ const a=i/24*2*Math.PI; cc2.push([Math.cos(a),0,Math.sin(a)]); } b.addLoop(cc2,{cv:1}); b.C[1]={c:[0,0,0],r:1,n:[0,1,0]};
+F0=[...b.F.keys()][0]; b.pushPull(F0,(b.F.get(F0).n[1]>0?1:-1)*2); ok(b.F.size===26&&[...b.E.values()].filter(e=>e.soft).length===24,'circle pulls into a cylinder with 24 smooth side edges ('+b.F.size+')');
+ok(Math.abs(Math.abs(vol(b))-2*24/2*Math.sin(2*Math.PI/24))<1e-6,'cylinder volume right');
+console.log(fails?fails+' FAILED':'ALL PASS');
+// ---- moving ----
+b=new Brep(); rect(b,0,0,1,1); let mv=b.vertsOf([...b.F.keys()],[]); b.moveVerts([...mv],p=>[p[0]+3,p[1],p[2]]); b.settle([...mv]); ok(b.findV([3,0,0])!=null&&b.F.size===1,'moving a face moves its vertices');
+// lift one corner: face folds into 2 triangles
+b=new Brep(); rect(b,0,0,1,1); const cv0=b.findV([1,0,1]); b.moveVerts([cv0],p=>[p[0],0.5,p[2]]); b.settle([cv0]); ok(b.F.size===2&&b.E.size===5,'lifting a corner folds the face ('+b.F.size+' faces, '+b.E.size+' edges)');
+// box top moved up stretches sides
+b=new Brep(); rect(b,0,0,2,1); F0=[...b.F.keys()][0]; b.pushPull(F0,(b.F.get(F0).n[1]>0?1:-1)*1);
+top=[...b.F].find(([i,f])=>f.n[1]>0.9)[0]; mv=b.vertsOf([top],[]); b.moveVerts([...mv],p=>[p[0],p[1]+1,p[2]]); b.settle([...mv]); ok(Math.abs(vol(b))===4&&b.F.size===6,'moving the top up stretches the box ('+vol(b)+')');
+// weld: move a rectangle onto a neighbour's edge
+b=new Brep(); rect(b,0,0,1,1); rect(b,3,0,4,1); const right=[...b.F].find(([i,f])=>b.P(f.loops[0][0])[0]>2)[0]; mv=b.vertsOf([right],[]); b.moveVerts([...mv],p=>[p[0]-2,p[1],p[2]]); b.settle([...mv]); ok(b.V.size===6&&b.E.size===7&&b.F.size===2,'moved rectangle welds onto its neighbour ('+b.V.size+' verts, '+b.E.size+' edges)');
+// copy
+b=new Brep(); rect(b,0,0,1,1); const cp=b.copyOf([...b.F.keys()],[]); cp.transformAll(p=>[p[0]+1,p[1],p[2]]); b.merge(cp); ok(b.F.size===2&&b.E.size===7,'copy placed next to it shares an edge ('+b.F.size+', '+b.E.size+')');
+console.log(fails?fails+' FAILED':'ALL PASS');
+// ---- from triangles ----
+const bx=new THREE.BoxGeometry(2,1,3).toNonIndexed(); let tb=Brep.fromTriangles([...bx.attributes.position.array]);
+ok(tb.F.size===6&&tb.E.size===12&&tb.V.size===8&&Math.abs(Math.abs(vol(tb))-6)<1e-6,'box mesh becomes 6 faces, 12 edges ('+tb.F.size+','+tb.E.size+','+tb.V.size+')');
+const cy=new THREE.CylinderGeometry(1,1,2,24).toNonIndexed(); tb=Brep.fromTriangles([...cy.attributes.position.array]);
+ok(tb.F.size===26&&[...tb.E.values()].filter(e=>e.soft).length===24,'cylinder mesh: 26 faces with 24 smooth edges ('+tb.F.size+')');
+// box with a hole through (a frame), as triangles via ExtrudeGeometry
+const sh=new THREE.Shape([new THREE.Vector2(0,0),new THREE.Vector2(4,0),new THREE.Vector2(4,4),new THREE.Vector2(0,4)]); sh.holes.push(new THREE.Path([new THREE.Vector2(1,1),new THREE.Vector2(1,3),new THREE.Vector2(3,3),new THREE.Vector2(3,1)]));
+const ex=new THREE.ExtrudeGeometry(sh,{depth:1,bevelEnabled:false}).toNonIndexed(); tb=Brep.fromTriangles([...ex.attributes.position.array]);
+ok(tb.F.size===10&&[...tb.F.values()].filter(f=>f.loops.length===2).length===2,'frame mesh: 10 faces, front and back have holes ('+tb.F.size+')');
+// then edit: push/pull works on the result
+const topF=[...tb.F].find(([i,f])=>f.n[2]>0.9)[0]; tb.pushPull(topF,1); ok(Math.abs(Math.abs(vol(tb))-24)<1e-6,'push/pull on a converted face ('+vol(tb)+')');
+console.log(fails?fails+' FAILED':'ALL PASS');

@@ -4243,6 +4243,7 @@ function localOutline(o){
 }
 function geomFor(o){
   let g; const h=o.h;
+  if(o.type==='geo'){ g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.Float32BufferAttribute(o.b.triangles(),3)); g.computeVertexNormals(); return g; }
   if(o.type==='path'){ g=new THREE.BufferGeometry().setFromPoints(o.pts.map(p=>new THREE.Vector3(p[0],0,p[1]))); return g; }
   if(o.type==='mesh'){ g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.Float32BufferAttribute(o.tri,3)); g.computeVertexNormals(); return g; }
   if(o.type==='img'){ g=new THREE.PlaneGeometry(o.w,o.d); g.rotateX(-PI/2); return g; }
@@ -4388,10 +4389,56 @@ function inPoly2(x,y,P){ let c=false; for(let i=0,j=P.length-1;i<P.length;j=i++)
 function onSeg2(x,y,P,tol){ for(let i=0;i<P.length;i++){ const a=P[i],b=P[(i+1)%P.length], dx=b[0]-a[0],dy=b[1]-a[1], L=dx*dx+dy*dy; let t=L?((x-a[0])*dx+(y-a[1])*dy)/L:0; t=Math.max(0,Math.min(1,t)); if(Math.hypot(a[0]+t*dx-x,a[1]+t*dy-y)<tol) return true; } return false; }
 
 class Brep{
-  constructor(){ this.V=new Map(); this.E=new Map(); this.F=new Map(); this.K=new Map(); this.A=new Map(); this.H=new Map(); this.n=1; this.cv=1; }
+  /* loose geometry from a triangle soup [x,y,z, x,y,z, x,y,z, ...]: flat neighbours merge into faces,
+     edges between gently curving faces turn smooth */
+  static fromTriangles(tri,softDeg=20){
+    const b=new Brep(), key=(x,y,z)=>Math.round(x*2e6)+','+Math.round(y*2e6)+','+Math.round(z*2e6), vid=new Map(), pos=[];
+    const V=(x,y,z)=>{ const k=key(x,y,z); let i=vid.get(k); if(i==null){ i=pos.length; pos.push([x,y,z]); vid.set(k,i); } return i; };
+    const T=[], N=[];
+    for(let i=0;i+8<tri.length;i+=9){ const a=V(tri[i],tri[i+1],tri[i+2]), c=V(tri[i+3],tri[i+4],tri[i+5]), d=V(tri[i+6],tri[i+7],tri[i+8]); if(a===c||c===d||d===a) continue;
+      const n=vcross(vsub(pos[c],pos[a]),vsub(pos[d],pos[a])); if(vlen(n)<1e-14) continue; T.push([a,c,d]); N.push(vnorm(n)); }
+    // triangles sharing an edge, flat and in line, join one region
+    const par=T.map((t,i)=>i), root=i=>{ while(par[i]!==i) i=par[i]=par[par[i]]; return i; }, dirE=new Map();
+    T.forEach((t,i)=>{ for(let k=0;k<3;k++) dirE.set(t[k]+'>'+t[(k+1)%3],i); });
+    T.forEach((t,i)=>{ for(let k=0;k<3;k++){ const j=dirE.get(t[(k+1)%3]+'>'+t[k]); if(j==null||j<i) continue; if(vdot(N[i],N[j])>1-1e-6&&Math.abs(vdot(N[i],vsub(pos[T[j][0]],pos[t[0]])))<1e-6){ const x=root(i),y=root(j); if(x!==y) par[y]=x; } } });
+    const reg=new Map(); T.forEach((t,i)=>{ const r=root(i); (reg.get(r)||reg.set(r,[]).get(r)).push(i); });
+    // boundary of each region, as directed edges chained into loops
+    const used=new Set(), faces=[];
+    for(const [r,ts] of reg){ const inR=new Set(ts), nxt=new Map();
+      for(const i of ts){ const t=T[i]; for(let k=0;k<3;k++){ const a=t[k],c=t[(k+1)%3], j=dirE.get(c+'>'+a); if(j!=null&&inR.has(j)) continue; nxt.set(a,(nxt.get(a)||[]).concat([c])); } }
+      const loops=[];
+      for(const [s0] of nxt){ while(nxt.get(s0)?.length){ const l=[s0]; let v=nxt.get(s0).pop(), guard=0; while(v!==s0&&guard++<100000){ l.push(v); const q=nxt.get(v); if(!q||!q.length) break; v=q.pop(); } if(v===s0&&l.length>=3) loops.push(l); } }
+      if(!loops.length) continue;
+      const n=N[ts[0]], area=l=>vdot(newell(l.map(v=>pos[v])),n);
+      loops.sort((x,y)=>Math.abs(area(y))-Math.abs(area(x)));
+      const outer=loops.filter(l=>area(l)>0); if(!outer.length) continue;
+      // a region can hold several outer loops (rare); each becomes its own face with the holes inside it
+      const [u,w]=basisOf(n), p2=v=>[vdot(pos[v],u),vdot(pos[v],w)];
+      const holes=loops.filter(l=>area(l)<0);
+      for(const o of outer){ const o2=o.map(p2), mine=holes.filter(h=>{ const q=p2(h[0]); return inPoly2(q[0],q[1],o2); }); faces.push({loops:[o,...mine],n}); }
+      loops.forEach(l=>l.forEach(v=>used.add(v)));
+    }
+    // vertices sitting along another face's boundary (T-junctions) are put into that boundary too
+    const H=new Map(), hk=p=>p.map(x=>Math.floor(x/1e-3)).join(); 
+    for(const v of used){ const k=hk(pos[v]); (H.get(k)||H.set(k,[]).get(k)).push(v); }
+    const near=(a,c)=>{ const lo=[0,1,2].map(i=>Math.floor(Math.min(pos[a][i],pos[c][i])/1e-3)), hi=[0,1,2].map(i=>Math.floor(Math.max(pos[a][i],pos[c][i])/1e-3)); if((hi[0]-lo[0]+1)*(hi[1]-lo[1]+1)*(hi[2]-lo[2]+1)>4000) return [...used]; const out=[]; for(let x=lo[0];x<=hi[0];x++)for(let y=lo[1];y<=hi[1];y++)for(let z=lo[2];z<=hi[2];z++){ const s=H.get(x+','+y+','+z); if(s) out.push(...s); } return out; };
+    for(const f of faces) f.loops=f.loops.map(l=>{ const out=[]; for(let i=0;i<l.length;i++){ const a=l[i],c=l[(i+1)%l.length], A=pos[a], d=vsub(pos[c],A), L2=vdot(d,d); out.push(a);
+        const mids=[]; for(const v of near(a,c)){ if(v===a||v===c) continue; const t=vdot(vsub(pos[v],A),d)/L2; if(t<=1e-9||t>=1-1e-9) continue; if(vlen(vsub(vadd(A,vsc(d,t)),pos[v]))<1e-7) mids.push([t,v]); }
+        mids.sort((x,y)=>x[0]-y[0]).forEach(m=>out.push(m[1])); } return out; });
+    // build it
+    const id=new Map(), VID=v=>{ if(!id.has(v)){ const i=b.n++; b._addV(i,pos[v].slice()); id.set(v,i); } return id.get(v); };
+    const fe=new Map();
+    for(const f of faces){ const loops=f.loops.map(l=>l.map(VID)); const fid=b.n++; b.F.set(fid,{loops,n:f.n});
+      for(const l of loops) for(let i=0;i<l.length;i++){ const a=l[i],c=l[(i+1)%l.length]; if(a===c) continue; if(b.edgeOf(a,c)==null) b._addE(b.n++,a,c,{}); const k=ekey(a,c); (fe.get(k)||fe.set(k,[]).get(k)).push(fid); } }
+    const cs=Math.cos(softDeg*Math.PI/180);
+    for(const [eid,e] of b.E){ const fs=fe.get(ekey(e.a,e.b))||[]; if(fs.length===2){ const d=vdot(b.F.get(fs[0]).n,b.F.get(fs[1]).n); if(d>cs&&d<1-1e-9) e.soft=true; } }
+    for(const v of [...b.V.keys()]) b.mergeAt(v);
+    b.rev++; return b;
+  }
+  constructor(){ this.V=new Map(); this.E=new Map(); this.F=new Map(); this.K=new Map(); this.A=new Map(); this.H=new Map(); this.C={}; this.n=1; this.cv=1; this.rev=0; this.uid=Brep.U=(Brep.U||0)+1; }
   /* ---- storage ---- */
-  toJSON(){ return {v:[...this.V].map(([i,p])=>[i,...p]), e:[...this.E].map(([i,e])=>[i,e.a,e.b,e.cv||0,e.soft?1:0,e.hid?1:0]), f:[...this.F].map(([i,f])=>({i,l:f.loops,n:f.n,c:f.c,m:f.m})), n:this.n, cv:this.cv}; }
-  static from(d){ const b=new Brep(); if(!d) return b; for(const [i,x,y,z] of d.v) b._addV(i,[x,y,z]); for(const [i,a,bb,cv,s,h] of d.e) b._addE(i,a,bb,{cv:cv||0,soft:!!s,hid:!!h}); for(const f of d.f) b.F.set(f.i,{loops:f.l,n:f.n,c:f.c,m:f.m}); b.n=d.n; b.cv=d.cv||1; return b; }
+  toJSON(){ return {v:[...this.V].map(([i,p])=>[i,...p]), e:[...this.E].map(([i,e])=>[i,e.a,e.b,e.cv||0,e.soft?1:0,e.hid?1:0]), f:[...this.F].map(([i,f])=>({i,l:f.loops,n:f.n,c:f.c,m:f.m})), c:this.C, n:this.n, cv:this.cv}; }
+  static from(d){ const b=new Brep(); if(!d) return b; for(const [i,x,y,z] of d.v) b._addV(i,[x,y,z]); for(const [i,a,bb,cv,s,h] of d.e) b._addE(i,a,bb,{cv:cv||0,soft:!!s,hid:!!h}); for(const f of d.f) b.F.set(f.i,{loops:f.l,n:f.n,c:f.c,m:f.m}); b.C=d.c&&typeof d.c==='object'?d.c:{}; b.n=d.n; b.cv=d.cv||1; return b; }
   clone(){ return Brep.from(JSON.parse(JSON.stringify(this.toJSON()))); }
   _hk(p){ const s=1e-4; return [Math.floor(p[0]/s),Math.floor(p[1]/s),Math.floor(p[2]/s)]; }
   _addV(id,p){ this.V.set(id,p); this.A.set(id,new Set()); const k=this._hk(p).join(); let s=this.H.get(k); if(!s) this.H.set(k,s=new Set()); s.add(id); }
@@ -4423,6 +4470,8 @@ class Brep{
     for(const [a,b,c] of tris){ let A=flat[a],B=flat[b],C=flat[c]; if(vdot(vcross(vsub(B,A),vsub(C,A)),f.n)<0) [B,C]=[C,B]; out.push(...A,...B,...C); }
     return out;
   }
+  /* all faces as one triangle list (for export, measuring and cutting) */
+  triangles(){ const out=[]; for(const f of this.F.keys()){ const t=this.triangulate(f); for(let i=0;i<t.length;i++) out.push(t[i]); } return out; }
   /* ---- editing ---- */
   /* split edge eid at existing vertex v; faces that use the edge get v in their loops */
   splitEdge(eid,v){
@@ -4434,7 +4483,7 @@ class Brep{
   /* split any edge whose interior holds vertex v */
   _splitAt(v){ const p=this.P(v); for(const [eid,e] of [...this.E]){ if(e.a===v||e.b===v) continue; const a=this.P(e.a),b=this.P(e.b),d=vsub(b,a),L=vdot(d,d); if(!L) continue; const t=vdot(vsub(p,a),d)/L; if(t<=0||t>=1) continue; if(vlen(vsub(vadd(a,vsc(d,t)),p))<BT) this.splitEdge(eid,v); } }
   /* add a straight edge from p to q (points), splitting and joining existing geometry; returns ids of the edges along p→q */
-  addEdge(p,q,o={}){ const ids=this._addEdgeRaw(p,q,o); this.heal(ids); return ids; }
+  addEdge(p,q,o={}){ const ids=this._addEdgeRaw(p,q,o); this.heal(ids); this.rev++; return ids; }
   _addEdgeRaw(p,q,o={}){
     const va=this.vert(p), vb=this.vert(q); if(va===vb) return [];
     this._splitAt(va); this._splitAt(vb);
@@ -4456,8 +4505,8 @@ class Brep{
     return ids;
   }
   /* add a closed loop of points (rectangles, circles, polygons); curve edges share an id */
-  addLoop(pts,o={}){ const ids=[]; for(let i=0;i<pts.length;i++) ids.push(...this._addEdgeRaw(pts[i],pts[(i+1)%pts.length],o)); this.heal(ids); return ids; }
-  addPath(pts,o={}){ const ids=[]; for(let i=0;i+1<pts.length;i++) ids.push(...this._addEdgeRaw(pts[i],pts[i+1],o)); this.heal(ids); return ids; }
+  addLoop(pts,o={}){ const ids=[]; for(let i=0;i<pts.length;i++) ids.push(...this._addEdgeRaw(pts[i],pts[(i+1)%pts.length],o)); this.heal(ids); this.rev++; return ids; }
+  addPath(pts,o={}){ const ids=[]; for(let i=0;i+1<pts.length;i++) ids.push(...this._addEdgeRaw(pts[i],pts[i+1],o)); this.heal(ids); this.rev++; return ids; }
 
   /* in-plane edges reachable from v0, with dangling ends pruned away */
   _planeGraph(v0,n,dpl){
@@ -4491,14 +4540,14 @@ class Brep{
   _region(fid){ const f=this.F.get(fid), {u,w,loops}=this.face2D(fid); return {fid,n:f.n,d:this.plane(fid).d,c:f.c,m:f.m,u,w,L:loops,loops:f.loops.map(l=>l.slice())}; }
   /* rebuild faces around the given edges: split faces they cross, make faces for closed loops, attach holes */
   heal(eids,keep=null){
-    eids=eids.filter(e=>this.E.has(e)); if(!eids.length) return [];
+    eids=eids.filter(e=>this.E.has(e)); if(!eids.length) return []; this.rev++;
     // faces that a new edge runs across get split: remove them and re-make their pieces
     const gone=[], oldHoles=[];
     for(const eid of eids){ const e=this.E.get(eid), mid=vsc(vadd(this.P(e.a),this.P(e.b)),0.5);
       for(const [fid,f] of [...this.F]) if(!this._loopsHave(f.loops,e.a,e.b)&&this.inFace(fid,mid)){ gone.push(this._region(fid)); this.F.delete(fid); } }
     const seeds=new Set(eids);
     for(const g of gone){ for(let i=1;i<g.loops.length;i++) oldHoles.push(g.loops[i]); for(const l of g.loops) for(let i=0;i<l.length;i++){ const e=this.edgeOf(l[i],l[(i+1)%l.length]); if(e!=null) seeds.add(e); } }
-    const made=this._makeFaces([...seeds],gone,keep);
+    const made=this._makeFaces([...seeds],keep?[...gone,...keep]:gone,!!keep);
     this._attachHoles(made,oldHoles);
     return made;
   }
@@ -4546,10 +4595,11 @@ class Brep{
     }
   }
   _loopClosed(l){ for(let i=0;i<l.length;i++) if(this.edgeOf(l[i],l[(i+1)%l.length])==null) return false; return true; }
+  flipFace(fid){ const f=this.F.get(fid); if(!f) return; f.loops=f.loops.map(l=>l.slice().reverse()); f.n=vsc(f.n,-1); this.rev++; }
   /* ---- deleting ---- */
-  deleteFaces(fids){ for(const f of fids) this.F.delete(f); }
+  deleteFaces(fids){ for(const f of fids) this.F.delete(f); this.rev++; }
   deleteEdges(eids){
-    eids=eids.filter(e=>this.E.has(e)); if(!eids.length) return;
+    eids=eids.filter(e=>this.E.has(e)); if(!eids.length) return; this.rev++;
     const fs=new Set(); for(const e of eids) for(const f of this.facesOfEdge(e)) fs.add(f);
     const regions=[...fs].map(fid=>this._region(fid));
     const seeds=new Set();
@@ -4573,6 +4623,139 @@ class Brep{
     const o={cv:e1.cv,soft:e1.soft,hid:e1.hid}; this._delE(es[0]); this._delE(es[1]); this._delV(v); this._addE(this.n++,a,b,o);
     for(const f of this.F.values()) f.loops=f.loops.map(l=>l.filter(x=>x!==v));
     return true;
+  }
+  /* ---- grouping ---- */
+  /* every vertex, edge and face joined to the given ones */
+  connected(vids){ const seen=new Set(vids), st=[...vids]; while(st.length){ const v=st.pop(); for(const e of this.A.get(v)||[]){ const E=this.E.get(e), w=E.a===v?E.b:E.a; if(!seen.has(w)){ seen.add(w); st.push(w); } } }
+    const es=[...this.E].filter(([i,e])=>seen.has(e.a)).map(x=>x[0]), fs=[...this.F].filter(([i,f])=>seen.has(f.loops[0][0])).map(x=>x[0]); return {v:seen,e:es,f:fs}; }
+  /* move the given faces (with their edges) and edges into a new Brep; edges still used by faces left behind stay here too */
+  extract(fids,eids){
+    const out=new Brep(), fs=new Set(fids.filter(f=>this.F.has(f))), es=new Set(eids.filter(e=>this.E.has(e)));
+    for(const f of fs) for(const e of this.faceEdges(f)) es.add(e);
+    const vmap=new Map(), V=v=>{ if(!vmap.has(v)){ const id=out.n++; out._addV(id,this.P(v).slice()); vmap.set(v,id); } return vmap.get(v); };
+    for(const e of es){ const E=this.E.get(e); out._addE(out.n++,V(E.a),V(E.b),{cv:E.cv,soft:E.soft,hid:E.hid}); if(E.cv&&this.C[E.cv]) out.C[E.cv]=this.C[E.cv]; }
+    for(const f of fs){ const F=this.F.get(f); out.F.set(out.n++,{loops:F.loops.map(l=>l.map(V)),n:F.n.slice(),c:F.c,m:F.m}); }
+    out.cv=this.cv;
+    for(const f of fs) this.F.delete(f);
+    const used=new Set(); for(const fid of this.F.keys()) for(const e of this.faceEdges(fid)) used.add(e);
+    const vs=new Set(); for(const e of es) if(!used.has(e)){ const E=this.E.get(e); vs.add(E.a); vs.add(E.b); this._delE(e); }
+    for(const v of vs) if(!this.A.get(v)?.size) this._delV(v);
+    this.rev++; out.rev++; return out;
+  }
+  /* move every vertex through fn([x,y,z]) → [x,y,z] */
+  transformAll(fn){ const V=[...this.V]; this.V=new Map(); this.H=new Map(); for(const [id,p] of V){ const q=fn(p); this.V.set(id,q); const k=this._hk(q).join(); let s=this.H.get(k); if(!s) this.H.set(k,s=new Set()); s.add(id); }
+    for(const f of this.F.values()) f.n=vnorm(newell(f.loops[0].map(v=>this.P(v))));
+    for(const c of Object.values(this.C)){ if(c.c){ const o=fn(c.c), e=fn(vadd(c.c,c.n)); c.n=vnorm(vsub(e,o)); c.c=o; } }
+    this.rev++; }
+  /* add another Brep's geometry (already in this one's coordinates); its faces come back where they were, and it joins what it touches */
+  merge(other){
+    const regions=[...other.F.keys()].map(f=>other._region(f)), ids=[], cvMap=new Map();
+    for(const e of other.E.values()){ let cv=e.cv; if(cv){ if(!cvMap.has(cv)){ const n=this.cv++; cvMap.set(cv,n); if(other.C[cv]) this.C[n]=JSON.parse(JSON.stringify(other.C[cv])); } cv=cvMap.get(cv); }
+      ids.push(...this._addEdgeRaw(other.P(e.a),other.P(e.b),{cv,soft:e.soft,hid:e.hid})); }
+    const made=this.heal(ids,regions); this.rev++; return made;
+  }
+  /* ---- moving ---- */
+  _setP(v,p){ const old=this.V.get(v), s=this.H.get(this._hk(old).join()); s&&s.delete(v); this.V.set(v,p); const k=this._hk(p).join(); let t=this.H.get(k); if(!t) this.H.set(k,t=new Set()); t.add(v); }
+  /* move vertices through fn; faces they touch get new normals (settle() tidies up afterwards) */
+  moveVerts(vids,fn){ const vs=new Set(vids); for(const v of vs) if(this.V.has(v)) this._setP(v,fn(this.P(v)));
+    for(const f of this.F.values()) if(f.loops.some(l=>l.some(v=>vs.has(v)))){ const nw=newell(f.loops[0].map(v=>this.P(v))); if(vlen(nw)>1e-15) f.n=vnorm(nw); }
+    for(const c of Object.values(this.C)) if(c.c&&[...this.E.values()].some(e=>e.cv&&this.C[e.cv]===c&&vs.has(e.a))) c.c=fn(c.c);
+    this.rev++; }
+  /* after moving: join vertices that landed on others, fold faces that are no longer flat, drop faces that collapsed */
+  settle(vids){
+    const vs=new Set(vids);
+    for(const v of vs){ if(!this.V.has(v)) continue; const p=this.P(v), [x,y,z]=this._hk(p);
+      let w=null; for(let i=-1;i<=1&&w==null;i++)for(let j=-1;j<=1&&w==null;j++)for(let k=-1;k<=1&&w==null;k++){ const s=this.H.get([x+i,y+j,z+k].join()); if(s) for(const id of s) if(id!==v&&vlen(vsub(this.P(id),p))<BT){ w=id; break; } }
+      if(w!=null) this._weld(v,w); }
+    for(const [fid,f] of [...this.F]){
+      const loops=f.loops.map(l=>l.filter((v,i)=>v!==l[(i+1)%l.length])); f.loops=loops;
+      if(loops[0].length<3||vlen(newell(loops[0].map(v=>this.P(v))))<1e-15){ this.F.delete(fid); continue; }
+      if(!f.loops.some(l=>l.some(v=>vs.has(v)))) continue;
+      const n=vnorm(newell(loops[0].map(v=>this.P(v)))), d=vdot(n,this.P(loops[0][0]));
+      if(loops.every(l=>l.every(v=>Math.abs(vdot(n,this.P(v))-d)<BT*10))){ f.n=n; continue; }
+      // not flat any more: fold it into triangles along new edges
+      const t=this._triIdx(fid); this.F.delete(fid);
+      for(const [a,b,c] of t){ for(const [p,q] of [[a,b],[b,c],[c,a]]) if(this.edgeOf(p,q)==null) this._addE(this.n++,p,q,{}); this.F.set(this.n++,{loops:[[a,b,c]],n:vnorm(newell([a,b,c].map(v=>this.P(v)))),c:f.c,m:f.m}); }
+    }
+    for(const v of [...this.V.keys()]) if(!this.A.get(v).size&&vs.has(v)) this._delV(v);
+    this.rev++;
+  }
+  /* triangles of a face as vertex ids */
+  _triIdx(fid){ const f=this.F.get(fid), n=vnorm(newell(f.loops[0].map(v=>this.P(v)))), [u,w]=basisOf(vlen(n)>0?n:f.n), flat=f.loops.flat();
+    const V2=l=>l.map(v=>{ const p=this.P(v); return new THREE.Vector2(vdot(p,u),vdot(p,w)); });
+    let t=[]; try{ t=THREE.ShapeUtils.triangulateShape(V2(f.loops[0]),f.loops.slice(1).map(V2)); }catch(e){}
+    return t.map(([a,b,c])=>{ let A=flat[a],B=flat[b],C=flat[c]; if(vdot(newell([A,B,C].map(v=>this.P(v))),f.n)<0) [B,C]=[C,B]; return [A,B,C]; }); }
+  /* join vertex v into w */
+  _weld(v,w){
+    for(const e of [...this.A.get(v)]){ const E=this.E.get(e), o=E.a===v?E.b:E.a, opt={cv:E.cv,soft:E.soft,hid:E.hid}; this._delE(e); if(o!==w&&this.edgeOf(o,w)==null) this._addE(this.n++,o,w,opt); }
+    const keys=new Set();
+    for(const [fid,f] of [...this.F]){ f.loops=f.loops.map(l=>l.map(x=>x===v?w:x)); const k=this._loopKey(f.loops[0]); if(keys.has(k)) this.F.delete(fid); else keys.add(k); }
+    this._delV(v);
+  }
+  /* a copy of the given faces and edges (as a new Brep, same coordinates) */
+  copyOf(fids,eids){ const c=this.clone(); const keepF=new Set(fids), keepE=new Set(eids); for(const f of fids) for(const e of this.faceEdges(f)) keepE.add(e);
+    for(const f of [...c.F.keys()]) if(!keepF.has(f)) c.F.delete(f);
+    for(const e of [...c.E.keys()]) if(!keepE.has(e)) c._delE(e);
+    for(const v of [...c.V.keys()]) if(!c.A.get(v).size) c._delV(v);
+    return c; }
+  /* the vertices of some faces and edges */
+  vertsOf(fids,eids){ const vs=new Set(); for(const f of fids){ const F=this.F.get(f); if(F) F.loops.forEach(l=>l.forEach(v=>vs.add(v))); } for(const e of eids){ const E=this.E.get(e); if(E){ vs.add(E.a); vs.add(E.b); } } return vs; }
+  /* ---- push / pull ---- */
+  /* a region (like _region) for a planned polygon of points */
+  _polyRegion(loops,n,attrs={}){ const [u,w]=basisOf(n); return {n,d:vdot(n,loops[0][0]),u,w,L:loops.map(l=>l.map(p=>[vdot(p,u),vdot(p,w)])),...attrs}; }
+  /* push or pull face fid by distance d along its normal (SketchUp rules):
+     a cap whose neighbours all run along the push direction just moves; otherwise new sides are made.
+     A free face stays behind as the far side; a face on a solid is replaced. Pushing onto a face on the far side cuts through. */
+  pushPull(fid,d,opt={}){
+    const F=this.F.get(fid); if(!F||Math.abs(d)<1e-12) return null; this.rev++;
+    const n=F.n.slice(), off=vsc(n,d), loops=F.loops.map(l=>l.slice());
+    const edges=this.faceEdges(fid), nb=edges.map(e=>this.facesOfEdge(e).filter(f=>f!==fid));
+    const free=nb.every(x=>x.length===0);
+    const capMove=!opt.copy&&!free&&nb.every(x=>x.length===1&&Math.abs(vdot(this.F.get(x[0]).n,n))<1e-6);
+    if(capMove){
+      // move the cap: its neighbours stretch. Refuse to flip through the far side.
+      const vs=new Set(loops.flat()); let thru=null;
+      if(d<0){ for(const [g,G] of this.F){ if(g===fid||Math.abs(vdot(G.n,n)+1)>1e-9) continue; const dist=vdot(n,this.P(loops[0][0]))-vdot(n,this.P(G.loops[0][0])); if(dist>1e-9&&-d>=dist-1e-9){ const ip=vsub(this.innerPoint(fid),vsc(n,dist)); if(this.inFace(g,ip)&&loops[0].every(v=>this.inFace(g,vsub(this.P(v),vsc(n,dist))))){ thru={g,dist}; off[0]=-n[0]*dist; off[1]=-n[1]*dist; off[2]=-n[2]*dist; break; } } } }
+      const moved=[...vs].map(v=>[v,vadd(this.P(v),off)]);
+      for(const [v,p] of moved){ const s=this.H.get(this._hk(this.P(v)).join()); s&&s.delete(v); this.V.set(v,p); const k=this._hk(p).join(); let t=this.H.get(k); if(!t) this.H.set(k,t=new Set()); t.add(v); }
+      for(const c of Object.values(this.C)) if(c.c&&loops[0].some(v=>{ const E=[...this.A.get(v)].map(e=>this.E.get(e)).find(e=>e.cv); return E&&this.C[E.cv]===c; })) c.c=vadd(c.c,off);
+      if(thru){ // the floor lands on the far face: both open up into a hole
+        this.F.delete(fid); const G=this.F.get(thru.g);
+        for(const l of loops){ let h=l.slice(); if(vdot(newell(h.map(v=>this.P(v))),G.n)>0) h.reverse(); G.loops.push(h); }
+        return {through:true}; }
+      return {moved:true,fid};
+    }
+    const P0=loops.map(l=>l.map(v=>this.P(v))), P1=P0.map(l=>l.map(p=>vadd(p,off)));
+    // a far face exactly where the cap lands (pushing through)
+    let back=null; if(d<0){ const ip=vadd(this.innerPoint(fid),off); for(const [g,G] of this.F){ if(g!==fid&&Math.abs(vdot(G.n,n)+1)<1e-9&&Math.abs(vdot(G.n,ip)-vdot(G.n,this.P(G.loops[0][0])))<BT*10&&this.inFace(g,ip)){ back=g; break; } } }
+    const attrs={c:F.c,m:F.m}, regions=[];
+    const capN=free&&d<0?vsc(n,-1):n;
+    regions.push(this._polyRegion(capN===n?P1:P1.map(l=>l.slice().reverse()),capN,attrs));
+    const sideEdges=[], ids=[], softSide=new Set();
+    for(let li=0;li<loops.length;li++){ const l=loops[li];
+      for(let i=0;i<l.length;i++){ const j=(i+1)%l.length, a=P0[li][i],b=P0[li][j],a2=P1[li][i],b2=P1[li][j];
+        regions.push(this._polyRegion([[a,b,b2,a2]],vsc(vnorm(newell([a,b,b2,a2])),free&&d<0?-1:1),attrs));
+        const e=this.E.get(this.edgeOf(l[i],l[j])), ep=this.E.get(this.edgeOf(l[(i+l.length-1)%l.length],l[i]));
+        // side edges between two curve segments are smooth
+        if(e?.cv&&ep?.cv&&e.cv===ep.cv) softSide.add(i+':'+li);
+      } }
+    if(!free) this.F.delete(fid);
+    else if(d>0){ F.loops=F.loops.map(l=>l.slice().reverse()); F.n=vsc(n,-1); }
+    const cvMap=new Map();
+    for(let li=0;li<loops.length;li++){ const l=loops[li];
+      for(let i=0;i<l.length;i++){ const j=(i+1)%l.length, e=this.E.get(this.edgeOf(l[i],l[j]));
+        let cv=0; if(e?.cv){ if(!cvMap.has(e.cv)){ const nc=this.cv++; cvMap.set(e.cv,nc); const c=this.C[e.cv]; if(c) this.C[nc]={...c,c:c.c?vadd(c.c,off):c.c}; } cv=cvMap.get(e.cv); }
+        ids.push(...this._addEdgeRaw(P1[li][i],P1[li][j],{cv}));
+        ids.push(...this._addEdgeRaw(P0[li][i],P1[li][i],{soft:softSide.has(i+':'+li)})); } }
+    const made=this.heal(ids,regions);
+    // sides that line up with a neighbouring face join it
+    const join=[];
+    for(let k=0;k<edges.length;k++){ const e=edges[k]; if(!this.E.has(e)) continue; const fs=this.facesOfEdge(e); if(fs.length===2){ const [f1,f2]=fs.map(f=>this.F.get(f)); if(vdot(f1.n,f2.n)>1-1e-9) join.push(e); } }
+    if(join.length) this.deleteEdges(join);
+    if(back!=null){ const key=this._loopKey(loops[0].map(v=>this.findV(vadd(this.P(v),off)))); for(const [g,G] of [...this.F]) if(this._loopKey(G.loops[0])===key&&Math.abs(vdot(G.n,n)-1)<1e-9) this.F.delete(g);
+      // and the far face's matching piece goes too
+      for(const [g,G] of [...this.F]) if(this._loopKey(G.loops[0])===key) this.F.delete(g); }
+    return {made};
   }
   /* drop vertices with no edges, and faces whose edges are gone */
   tidy(){ for(const [fid,f] of [...this.F]) if(!f.loops.every(l=>this._loopClosed(l))) this.F.delete(fid); for(const v of [...this.V.keys()]) if(!this.A.get(v).size) this._delV(v); }
@@ -4700,9 +4883,9 @@ let meshes=[], lines=[], verts=[], hov=null;
 let undoStack=[], redoStack=[], lastOp=null;
 const objById=id=>objs.find(o=>o.id===id);
 const grpById=id=>groups.find(g=>g.id===id);
-const clone=o=>JSON.parse(JSON.stringify(o));
+const clone=o=>{ const c=JSON.parse(JSON.stringify(o)); if(c&&c.type==='geo') c.b=Brep.from(c.b); return c; };
 const getState=()=>JSON.stringify({objs,groups,tags,dims,guides,notes});
-function setState(s){ const d=JSON.parse(s); objs=d.objs; groups=d.groups||[]; tags=d.tags||[]; dims=d.dims||[]; guides=d.guides||[]; notes=d.notes||[]; if(!notes.some(x=>x.id===selNote)) selNote=null; if(!dims.some(x=>x.id===selDim)) selDim=null; prune(); }
+function setState(s){ const d=JSON.parse(s); d.objs.forEach(o=>{ if(o.type==='geo') o.b=Brep.from(o.b); }); clearEsel(); objs=d.objs; groups=d.groups||[]; tags=d.tags||[]; dims=d.dims||[]; guides=d.guides||[]; notes=d.notes||[]; if(!notes.some(x=>x.id===selNote)) selNote=null; if(!dims.some(x=>x.id===selDim)) selDim=null; prune(); }
 function snapshot(){ undoStack.push(getState()); if(undoStack.length>60) undoStack.shift(); redoStack.length=0; }
 function undo(){ if(T.phase) return cancelTool(); if(!undoStack.length) return toast('Nothing to undo'); redoStack.push(getState()); setState(undoStack.pop()); lastOp=null; rebuild(); }
 function redo(){ if(!redoStack.length) return toast('Nothing to redo'); undoStack.push(getState()); setState(redoStack.pop()); lastOp=null; rebuild(); }
@@ -4710,12 +4893,12 @@ function prune(){ for(const i of [...sel]) if(!objById(i)) sel.delete(i); groups
 const hidden=o=>o.hidden||(o.gid&&grpById(o.gid)?.hidden)||(o.tag&&tags.find(t=>t.id===o.tag)?.hidden);
 const members=gid=>objs.filter(o=>o.gid===gid).map(o=>o.id);
 const idsFor=o=>o.gid&&o.gid!==openGroup?members(o.gid):[o.id];
-const TYPE={img:['Image','Image'],box:['Rectangle','Box'],cyl:['Circle','Cylinder'],poly:['Face','Solid'],mesh:['Solid','Solid'],path:['Path','Path']};
-const nameOf=o=>o.name||`${TYPE[o.type][o.h>=FLAT?1:0]}${o.th?` (${o.th.std||'threaded'})`:''} ${o.id}`;
+const TYPE={geo:['Geometry','Geometry'],img:['Image','Image'],box:['Rectangle','Box'],cyl:['Circle','Cylinder'],poly:['Face','Solid'],mesh:['Solid','Solid'],path:['Path','Path']};
+const nameOf=o=>o.name||(o.type==='geo'?(o.gid?'Geometry':'Loose geometry'):null)||`${TYPE[o.type][o.h>=FLAT?1:0]}${o.th?` (${o.th.std||'threaded'})`:''} ${o.id}`;
 
 /* geometry cache */
 const gcache=new Map();
-const gkey=o=>o.type==='mesh'?'m'+o.mid:JSON.stringify([o.type,o.w,o.d,o.h<FLAT?0:o.h,o.r,o.seg,o.pts,o.ed,o.th]);
+const gkey=o=>o.type==='geo'?'geo'+o.b.uid+':'+o.b.rev:o.type==='mesh'?'m'+o.mid:JSON.stringify([o.type,o.w,o.d,o.h<FLAT?0:o.h,o.r,o.seg,o.pts,o.ed,o.th]);
 const imgTex=new Map();
 function texFor(key){ let t=imgTex.get(key); if(!t&&images[key]){ t=new THREE.TextureLoader().load(images[key]); t.colorSpace=THREE.SRGBColorSpace; t.anisotropy=4; imgTex.set(key,t); } return t; }
 function cached(o,used){
@@ -4737,9 +4920,12 @@ function rebuild(save=true,panel=true){
   if(save) syncAll();
   hov=null; const used=new Set();
   for(const m of [...meshes,...lines]) m.material.dispose();
-  world.clear(); meshes=[]; lines=[]; verts=[];
+  tmpGeo.forEach(g=>g.dispose()); tmpGeo=[];
+  objs=objs.filter(o=>o.type!=='geo'||o.b.E.size||o.b.F.size||o.b.V.size);
+  world.clear(); meshes=[]; lines=[]; verts=[]; geoLines=[];
   for(const o of objs){
     if(hidden(o)) continue;
+    if(o.type==='geo'){ drawGeo(o); continue; }
     const c=cached(o,used), s=sel.has(o.id), q=Q(o), lift=o.h<FLAT?AXL(o,YL).multiplyScalar(Math.max(2e-6,Math.min(0.001,(o.type==='cyl'?o.r:o.type==='box'?Math.min(o.w,o.d):1)*0.01))):V3();
     let m;
     if(o.type==='path'){
@@ -4753,6 +4939,7 @@ function rebuild(save=true,panel=true){
     verts.push(...vertsOf(o));
   }
   for(const [k,c] of gcache) if(!used.has(k)){ c.g.dispose(); c.e?.dispose(); gcache.delete(k); }
+  for(const [id,c] of geoCache) if(!objById(id)){ c.parts.forEach(p=>p.geo.dispose()); c.eg.dispose(); geoCache.delete(id); }
   world.updateMatrixWorld(true);
   ctx.children.forEach(c=>c.geometry.dispose()); ctx.clear();
   if(openGroup){ const b=new THREE.Box3(); meshes.concat(lines).forEach(m=>{ if(objById(m.userData.id)?.gid===openGroup) b.expandByObject(m); }); if(!b.isEmpty()){ b.expandByScalar(0.05); ctx.add(new THREE.Box3Helper(b,0x6b2fb3)); } }
@@ -4760,6 +4947,144 @@ function rebuild(save=true,panel=true){
   if(save&&typeof updateSun==='function') updateSun();
   if(save) persist();
   if(panel) renderPanel();
+}
+
+
+/* ---------- loose geometry (SketchUp-style edges and faces) ---------- */
+let esel={o:null,f:new Set(),e:new Set()}, tmpGeo=[], geoLines=[], snapSkip=null;
+const eselN=()=>esel.f.size+esel.e.size;
+function clearEsel(){ esel={o:null,f:new Set(),e:new Set()}; }
+const isGeo=o=>!!o&&o.type==='geo';
+const geoEditable=o=>isGeo(o)&&(!o.gid||o.gid===openGroup);
+/* the geometry new drawing goes into: the open group's, or the loose geometry */
+function geoTarget(){
+  let o=objs.find(x=>isGeo(x)&&(openGroup?x.gid===openGroup:!x.gid));
+  if(!o){ o={id:nextId++,type:'geo',x:0,y:0,z:0,h:0,q:[0,0,0,1],color:DEF,b:new Brep()}; if(openGroup) o.gid=openGroup; objs.push(o); }
+  return o;
+}
+const loc=(o,p)=>{ const v=w2l(o,p); return [v.x,v.y,v.z]; };
+const wld=(o,a)=>l2w(o,a[0],a[1],a[2]);
+function geoEdit(fn,D){ snapshot(); const o=geoTarget(), had=new Set(o.b.F.keys()), r=fn(o.b,p=>loc(o,p),o);
+  // new faces face the side they were drawn from (up, on the ground)
+  if(D){ const n=D.n.clone().applyQuaternion(Q(o).invert()); for(const [fid,f] of o.b.F) if(!had.has(fid)&&n.x*f.n[0]+n.y*f.n[1]+n.z*f.n[2]<-1e-6) o.b.flipFace(fid); }
+  o.b.rev++; sel.clear(); clearEsel(); rebuild(); return {o,r}; }
+const curveOf=(b,e)=>{ const cv=b.E.get(e)?.cv; return cv?[...b.E].filter(([i,x])=>x.cv===cv).map(x=>x[0]):[e]; };
+const geoCache=new Map();
+const selFaceMat=new THREE.MeshBasicMaterial({color:0x1f6bff,transparent:true,opacity:.3,depthWrite:false,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
+const selEdgeMat=new THREE.LineBasicMaterial({color:0x1f6bff});
+function geoBuild(o){
+  const b=o.b, k=b.uid+':'+b.rev; let c=geoCache.get(o.id); if(c&&c.k===k) return c;
+  if(c){ c.parts.forEach(p=>p.geo.dispose()); c.eg.dispose(); }
+  // faces joined by smooth (soft) edges shade as one curved surface
+  const grp=new Map(), root=f=>{ while(grp.get(f)!==f) f=grp.get(f); return f; };
+  for(const f of b.F.keys()) grp.set(f,f);
+  const ef=new Map(); for(const [fid,f] of b.F) for(const l of f.loops) for(let i=0;i<l.length;i++){ const a=l[i],c=l[(i+1)%l.length], k=a<c?a+','+c:c+','+a; (ef.get(k)||ef.set(k,[]).get(k)).push(fid); }
+  for(const e of b.E.values()) if(e.soft){ const fs=ef.get(e.a<e.b?e.a+','+e.b:e.b+','+e.a)||[]; for(let i=1;i<fs.length;i++){ const x=root(fs[0]),y=root(fs[i]); if(x!==y) grp.set(y,x); } }
+  const nsum=new Map(), pk=(g,x,y,z)=>g+'|'+x.toFixed(7)+','+y.toFixed(7)+','+z.toFixed(7), tris=new Map();
+  for(const [fid,f] of b.F){ const t=b.triangulate(fid), g=root(fid); tris.set(fid,t);
+    for(let i=0;i<t.length;i+=3){ const k=pk(g,t[i],t[i+1],t[i+2]), v=nsum.get(k)||[0,0,0]; v[0]+=f.n[0]; v[1]+=f.n[1]; v[2]+=f.n[2]; nsum.set(k,v); } }
+  const by=new Map();
+  for(const [fid,f] of b.F){ const key=(f.m||'')+'|'+(f.c||''); let g=by.get(key); if(!g) by.set(key,g={pos:[],nor:[],fid:[],c:f.c,m:f.m}); const t=tris.get(fid), r=root(fid);
+    for(let i=0;i<t.length;i+=3){ g.pos.push(t[i],t[i+1],t[i+2]); let n=f.n; { const v=nsum.get(pk(r,t[i],t[i+1],t[i+2])); if(v){ const l=Math.hypot(...v)||1; n=[v[0]/l,v[1]/l,v[2]/l]; if(n[0]*f.n[0]+n[1]*f.n[1]+n[2]*f.n[2]<0.5) n=f.n; } } g.nor.push(n[0],n[1],n[2]); }
+    for(let i=0;i<t.length;i+=9) g.fid.push(fid); }
+  const parts=[...by.values()].filter(g=>g.pos.length).map(g=>{ const geo=new THREE.BufferGeometry(); geo.setAttribute('position',new THREE.Float32BufferAttribute(g.pos,3)); geo.setAttribute('normal',new THREE.Float32BufferAttribute(g.nor,3)); boxUV(geo); return {geo,fid:g.fid,c:g.c,m:g.m}; });
+  const ep=[], eid=[]; for(const [id,e] of b.E){ if(e.soft||e.hid) continue; const A=b.P(e.a),B=b.P(e.b); ep.push(A[0],A[1],A[2],B[0],B[1],B[2]); eid.push(id); }
+  const eg=new THREE.BufferGeometry(); eg.setAttribute('position',new THREE.Float32BufferAttribute(ep,3));
+  const live=new Set(); for(const e of b.E.values()) if(e.cv) live.add(e.cv);
+  c={k,parts,eg,eid,live}; geoCache.set(o.id,c); return c;
+}
+function drawGeo(o){
+  const c=geoBuild(o), b=o.b, s=sel.has(o.id), q=Q(o), pos=P(o), M=M4(o);
+  const place=m=>{ m.position.copy(pos); m.quaternion.copy(q); m.userData.id=o.id; m.userData.geo=true; world.add(m); return m; };
+  for(const p of c.parts){ const m=place(new THREE.Mesh(p.geo,makeMat({type:'geo',color:p.c||o.color,mat:p.m||(p.c?null:o.mat)},s))); m.castShadow=!m.material.transparent; m.receiveShadow=true; m.userData.fid=p.fid; meshes.push(m); }
+  const L=place(new THREE.LineSegments(c.eg,s?selLineMat:lineMat)); L.userData.eid=c.eid; geoLines.push(L);
+  if(esel.o===o.id&&eselN()){
+    const tp=[]; for(const f of esel.f) if(b.F.has(f)){ const t=b.triangulate(f); for(let i=0;i<t.length;i++) tp.push(t[i]); }
+    if(tp.length){ const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.Float32BufferAttribute(tp,3)); tmpGeo.push(g); place(new THREE.Mesh(g,selFaceMat)).renderOrder=2; }
+    const ep=[]; for(const e of esel.e){ const E=b.E.get(e); if(!E) continue; ep.push(...b.P(E.a),...b.P(E.b)); }
+    if(ep.length){ const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.Float32BufferAttribute(ep,3)); tmpGeo.push(g); place(new THREE.LineSegments(g,selEdgeMat)).renderOrder=3; }
+  }
+  const w=a=>V3(a[0],a[1],a[2]).applyMatrix4(M);
+  let n=0; for(const [vid,p] of b.V){ if(++n>5000) break; verts.push({p:w(p),k:'Endpoint',id:o.id,vid}); }
+  n=0; for(const e of b.E.values()){ if(e.cv||e.soft) continue; if(++n>5000) break; const A=b.P(e.a),B=b.P(e.b); verts.push({p:w([(A[0]+B[0])/2,(A[1]+B[1])/2,(A[2]+B[2])/2]),k:'Midpoint',id:o.id,e:[e.a,e.b]}); }
+  for(const [cv,cc] of Object.entries(b.C)) if(cc.c&&c.live.has(+cv)) verts.push({p:w(cc.c),k:'Center',id:o.id});
+}
+/* edges under the cursor, in screen space, hidden ones skipped */
+function geoEdgeHits(maxPx,ex){
+  const fh=pickFace(), r=vp.getBoundingClientRect(), org=ray.ray.origin, out=[];
+  for(const o of objs){ if(!isGeo(o)||hidden(o)||(ex&&ex.has(o.id))) continue; const M=M4(o), b=o.b;
+    for(const [id,e] of b.E){ if(e.hid||e.soft||(snapSkip&&snapSkip({id:o.id,e:[e.a,e.b]}))) continue;
+      const A=V3(...b.P(e.a)).applyMatrix4(M), B=V3(...b.P(e.b)).applyMatrix4(M), sa=toScreen(A,r), sb=toScreen(B,r); if(sa.z>1||sb.z>1) continue;
+      const dx=sb.x-sa.x, dy=sb.y-sa.y, L=dx*dx+dy*dy; let t=L?((mx-sa.x)*dx+(my-sa.y)*dy)/L:0; t=Math.max(0,Math.min(1,t));
+      const d=Math.hypot(sa.x+t*dx-mx,sa.y+t*dy-my); if(d>=maxPx) continue;
+      const u=B.clone().sub(A), len=u.length(); u.divideScalar(len||1); let tt=rayLineParam(A,u); tt=tt==null?t*len:Math.max(0,Math.min(len,tt));
+      const p=A.clone().addScaledVector(u,tt);
+      if(fh){ const dp=p.distanceTo(org); if(fh.distance<dp-Math.max(1e-6,dp*2e-3)) continue; }
+      out.push({o,k:'e',id,p,d}); } }
+  return out.sort((a,b)=>a.d-b.d);
+}
+/* the loose face or edge under the cursor (edges win when close) */
+function pickGeo(){
+  const e=geoEdgeHits(7)[0]; if(e) return e;
+  const fh=pickFace(); if(fh&&fh.object.userData.geo) return {o:objById(fh.object.userData.id),k:'f',id:fh.object.userData.fid[fh.faceIndex],p:fh.point,h:fh};
+  return null;
+}
+let clk={t:0,key:'',n:0};
+function geoClick(o,g,shift){
+  const now=performance.now(), key=o.id+g.k+g.id; clk.n=key===clk.key&&now-clk.t<450?clk.n+1:1; clk.t=now; clk.key=key;
+  sel.clear(); if(esel.o!==o.id){ clearEsel(); esel.o=o.id; }
+  const b=o.b, F=new Set(), E=new Set();
+  if(clk.n>=3){ const c=b.connected([g.k==='e'?b.E.get(g.id).a:b.F.get(g.id).loops[0][0]]); c.e.forEach(x=>E.add(x)); c.f.forEach(x=>F.add(x)); }
+  else if(g.k==='e'){ curveOf(b,g.id).forEach(x=>E.add(x)); if(clk.n===2) for(const x of [...E]) b.facesOfEdge(x).forEach(f=>F.add(f)); }
+  else { F.add(g.id); if(clk.n===2) b.faceEdges(g.id).forEach(x=>E.add(x)); }
+  if(clk.n>1||!shift){ if(!shift){ esel.f.clear(); esel.e.clear(); } F.forEach(x=>esel.f.add(x)); E.forEach(x=>esel.e.add(x)); }
+  else { const on=[...F].every(x=>esel.f.has(x))&&[...E].every(x=>esel.e.has(x)); F.forEach(x=>on?esel.f.delete(x):esel.f.add(x)); E.forEach(x=>on?esel.e.delete(x):esel.e.add(x)); }
+  if(!eselN()) clearEsel();
+  rebuild(false);
+}
+function geoPanel(){
+  const o=objById(esel.o); if(!o) return ''; const b=o.b, fs=[...esel.f].filter(f=>b.F.has(f)), es=[...esel.e].filter(e=>b.E.has(e));
+  let area=0, len=0;
+  for(const f of fs){ const t=b.triangulate(f); for(let i=0;i<t.length;i+=9){ const A=V3(t[i],t[i+1],t[i+2]); area+=V3(t[i+3],t[i+4],t[i+5]).sub(A).cross(V3(t[i+6],t[i+7],t[i+8]).sub(A)).length()/2; } }
+  for(const e of es){ const E=b.E.get(e); len+=V3(...b.P(E.a)).distanceTo(V3(...b.P(E.b))); }
+  const pl=(n,w)=>n+' '+w+(n===1?'':'s'), title=fs.length&&es.length?pl(fs.length,'face')+', '+pl(es.length,'edge'):fs.length?(fs.length===1?'Face':pl(fs.length,'face')):(es.length===1?'Edge':pl(es.length,'edge'));
+  const info=[fs.length?`Area <b>${fmtA(area)}</b>`:'',es.length?`Length <b>${fmt(len)}</b>`:''].filter(Boolean).join(' · ');
+  return `<h2>${title}</h2><p class="muted" style="color:var(--ink)">${info}</p><p class="muted">Click picks one face or edge · double-click adds what touches it · triple-click picks everything connected · Shift-click adds or removes.</p><div class="acts">${fs.length?'<button class="btn" data-a="push">Push/Pull</button>':''}<button class="btn pri" data-a="group">Make group</button><button class="btn danger" data-a="del">Delete</button></div>`;
+}
+/* the loose selection (or the face/edge under the cursor) as something to move or turn */
+function geoGrab(g){
+  if(!eselN()){ if(!g||!geoEditable(g.o)) return null; esel.o=g.o.id; (g.k==='e'?curveOf(g.o.b,g.id):[g.id]).forEach(x=>(g.k==='e'?esel.e:esel.f).add(x)); }
+  const o=objById(esel.o); if(!o) return null; const b=o.b, fs=[...esel.f].filter(f=>b.F.has(f)), es=[...esel.e].filter(e=>b.E.has(e)), vids=[...b.vertsOf(fs,es)];
+  const vs=new Set(vids); snapSkip=v=>v.id===o.id&&(vs.has(v.vid)||!!v.e&&(vs.has(v.e[0])||vs.has(v.e[1])));
+  return {geo:true,id:o.id,b:b.clone(),vids,fs,es};
+}
+function geoCenter(st){ const o=objById(st.id), bx=new THREE.Box3(); for(const v of st.vids) bx.expandByPoint(wld(o,st.b.P(v))); return bx.getCenter(V3()); }
+function geoMoveApply(st,d){ const o=objById(st.id); if(!o) return; const dl=d.clone().applyQuaternion(Q(o).invert()), f=p=>[p[0]+dl.x,p[1]+dl.y,p[2]+dl.z];
+  o.b=st.b.clone();
+  if(st.copy){ const c=st.b.copyOf(st.fs,st.es); c.transformAll(f); o.b.merge(c); }
+  else { o.b.moveVerts(st.vids,f); o.b.settle(st.vids); }
+  o.b.rev++; }
+function geoRotApply(st,pv,axis,da){ const o=objById(st.id); if(!o) return; const iq=Q(o).invert(), c=w2l(o,pv), ax=axis.clone().applyQuaternion(iq).normalize(), R=new THREE.Quaternion().setFromAxisAngle(ax,da);
+  const f=p=>{ const v=V3(p[0],p[1],p[2]).sub(c).applyQuaternion(R).add(c); return [v.x,v.y,v.z]; };
+  o.b=st.b.clone(); o.b.moveVerts(st.vids,f); o.b.settle(st.vids); o.b.rev++; }
+function geoCopyPreview(st,d){ const o=objById(st.id), M=M4(o); clearPreview(); const b=st.b, segs=[];
+  const es=new Set(st.es); for(const f of st.fs) for(const e of b.faceEdges(f)) es.add(e);
+  for(const e of es){ const E=b.E.get(e); if(!E||E.soft) continue; segs.push(V3(...b.P(E.a)).applyMatrix4(M).add(d),V3(...b.P(E.b)).applyMatrix4(M).add(d)); }
+  if(segs.length){ const g=new THREE.BufferGeometry().setFromPoints(segs); preview.add(new THREE.LineSegments(g,new THREE.LineBasicMaterial({color:0x1f6bff}))); } }
+/* turn a solid object into loose edges and faces */
+function explodeSolid(o){
+  const L=objs.find(x=>isGeo(x)&&(o.gid?x.gid===o.gid:!x.gid))||(()=>{ const n={id:nextId++,type:'geo',x:0,y:0,z:0,h:0,q:[0,0,0,1],color:DEF,b:new Brep()}; if(o.gid) n.gid=o.gid; objs.push(n); return n; })();
+  let g=worldGeom(o); if(g.index) g=g.toNonIndexed(); const p=g.attributes.position, t=[]; const v=V3();
+  for(let i=0;i<p.count;i++){ v.fromBufferAttribute(p,i); const q=loc(L,v); t.push(q[0],q[1],q[2]); }
+  const nb=Brep.fromTriangles(t); for(const f of nb.F.values()){ if(o.mat) f.m=o.mat; else if(o.color!==DEF) f.c=o.color; }
+  L.b.merge(nb); L.b.rev++; objs=objs.filter(x=>x!==o); return L;
+}
+/* pull grouped geometry back out into the loose geometry */
+function explodeGeo(m){
+  const L=objs.find(x=>isGeo(x)&&!x.gid&&x!==m)||(()=>{ const o={id:nextId++,type:'geo',x:0,y:0,z:0,h:0,q:[0,0,0,1],color:DEF,b:new Brep()}; objs.push(o); return o; })();
+  const nb=m.b.clone(); nb.transformAll(p=>loc(L,wld(m,p)));
+  if(m.color!==DEF||m.mat) for(const f of nb.F.values()) if(!f.c&&!f.m){ if(m.mat) f.m=m.mat; else f.c=m.color; }
+  L.b.merge(nb); L.b.rev++; objs=objs.filter(x=>x!==m);
 }
 
 /* ---------- picking, planes & snapping ---------- */
@@ -4775,8 +5100,9 @@ const hHit=y=>planeHit(V3(0,y,0),YL);
 function toScreen(v,r=vp.getBoundingClientRect()){const p=v.clone().project(camera);return{x:(p.x+1)/2*r.width,y:(1-p.y)/2*r.height,z:p.z};}
 function snapVert(ex){
   const r=vp.getBoundingClientRect(); let best=null,bd=14;
-  for(const v of verts){ if(ex&&ex.has(v.id))continue; const s=toScreen(v.p,r); if(s.z>1)continue; const d=Math.hypot(s.x-mx,s.y-my)+(v.k==='Endpoint'?-2:0); if(d<bd){bd=d;best=v;} }
+  for(const v of verts){ if(ex&&ex.has(v.id)||snapSkip&&snapSkip(v))continue; const s=toScreen(v.p,r); if(s.z>1)continue; const d=Math.hypot(s.x-mx,s.y-my)+(v.k==='Endpoint'?-2:0); if(d<bd){bd=d;best=v;} }
   if(opts.showGuides) for(const g of guides) if(g.t==='pt'){ const p=V3(...g.p), s=toScreen(p,r); if(s.z>1) continue; const d=Math.hypot(s.x-mx,s.y-my)-1; if(d<bd){bd=d;best={p,k:'Guide point',id:-1};} }
+  if(!best){ const e=geoEdgeHits(9,ex)[0]; if(e) best={p:e.p,k:'On edge',id:e.o.id}; }
   return best||guideSnap();
 }
 const gs=v=>gsnap.checked?Math.round(v/UNITS[unit].step)*UNITS[unit].step:v;
@@ -4831,6 +5157,7 @@ function pFace(pts,D){
 const lift=(D,p)=>p.clone().addScaledVector(D.n,0.002);
 function ringPts(c,e1,e2,r){ const a=[]; for(let i=0;i<=64;i++){const t=i/64*2*PI;a.push(c.clone().addScaledVector(e1,Math.cos(t)*r).addScaledVector(e2,Math.sin(t)*r));} return a; }
 function setHover(m){
+  if(m&&m.userData.geo) m=null;
   if(hov===m) return;
   if(hov&&!sel.has(hov.userData.id)&&hov.material.emissive){hov.material.emissive.set(0);hov.material.emissiveIntensity=0;}
   hov=m; if(m&&!sel.has(m.userData.id)&&m.material.emissive){m.material.emissive.set(0xffa000);m.material.emissiveIntensity=.2;}
@@ -4871,11 +5198,11 @@ const ACTS=[['undo','Undo','Ctrl+Z'],['redo','Redo','Ctrl+Y'],['group','Group','
 $('#tools').innerHTML=TOOLS.map(([id,l,k])=>`<button class="tb" data-t="${id}" aria-pressed="false" title="${l} (${k})"><svg viewBox="0 0 24 24">${I[id]}</svg>${l}</button>`).join('')
  +'<span class="sep"></span>'+ACTS.map(([id,l,k])=>`<button class="tb" data-a="${id}" title="${l} (${k})"><svg viewBox="0 0 24 24">${I[id]}</svg>${l}</button>`).join('');
 const HINTS={
- select:'Click to select · Click a group to select it, double-click to edit inside · Shift-click adds · Drag to orbit',
- line:'Click points on the ground or any face · Click the first point to close a face · Enter, double-click or Finish path keeps an open path',
+ select:'Click a face or edge to pick it · Double-click adds what touches it, triple-click picks everything connected · Click a group to select it, double-click to edit inside · Shift-click adds · Drag to orbit',
+ line:'Click points on the ground or any face · Each click adds an edge · Closing a loop makes a face · Lines across a face split it · Enter, Esc or double-click stops',
  arc:'Click the start, then the end, then move to bend it and click · Type a bulge + Enter · Mix with Line (L) in one shape; click the first point to close a face',
  rect:'Click two corners on the ground or any face, or drag · Type 3, 2 + Enter for an exact size',
- circle:'Click the center on the ground or any face, then the edge · Type a radius + Enter · Type 6s + Enter for 6 sides',
+ circle:'Click the center on the ground or any face, then the edge · Type a radius + Enter, or 3/16d for a diameter · Type 6s + Enter for 6 sides',
  push:'Click any flat face and move, then click (or drag) · Works on cut and joined solids too · Push a shape drawn on a solid into it to cut a window or hole',
  offset:'Click a face or the end face of a solid, then move in or out · Type a distance + Enter · Push the new face in to hollow it',
  follow:'Click a flat profile face, then the path: a drawn path, a face, or a solid (its end edge) · Options in the panel',
@@ -4913,7 +5240,7 @@ function cancelTool(){
   if(scaleG.children.length){ scaleG.children.forEach(c=>{c.geometry.dispose();c.material.dispose();}); scaleG.clear(); }
   if(T.began){ const s=undoStack.pop(); if(s) setState(s); rebuild(); }
   if(T.prof){ sel.delete(T.prof); rebuild(false); }
-  T={phase:0}; clearPreview(); showSnap(null); showTip(null); if(tool!=='tape') showDim(null);
+  T={phase:0}; snapSkip=null; clearPreview(); showSnap(null); showTip(null); if(tool!=='tape') showDim(null);
 }
 function setLock(l){ axisLock=l; document.querySelectorAll('#locks [data-l]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.l===l)); if(T.phase) onMove(); }
 
@@ -4947,7 +5274,7 @@ el.addEventListener('pointerleave',()=>{ if(!T.phase){showSnap(null);setHover(nu
 el.addEventListener('dblclick',e=>{
   setRay(e);
   if(tool==='line'||tool==='arc') return finishPath();
-  if(tool==='select'){ const h=pickAny(), o=h&&objById(h.object.userData.id); if(o&&o.gid){ openGroup=o.gid; sel=new Set([o.id]); rebuild(false); hint(editHint(o.gid)); } }
+  if(tool==='select'){ const g=pickGeo(); if(g&&geoEditable(g.o)) return; const h=pickAny(), o=h&&objById(h.object.userData.id)||g?.o; if(o&&o.gid){ openGroup=o.gid; sel=new Set([o.id]); rebuild(false); hint(editHint(o.gid)); } }
 });
 controls.addEventListener('start',()=>{showSnap(null);showTip(null);});
 
@@ -5000,8 +5327,12 @@ function onMove(){
 
 /* select / paint / erase */
 function clickSelect(shift){
-  const h=pickAny(), o=h&&objById(h.object.userData.id);
+  const g=pickGeo(), h=pickAny(); let o=h&&objById(h.object.userData.id);
+  if(g&&(g.k==='e'||!h||h.object.userData.geo)) o=g.o;
   if(selNote||selDim){ selNote=null; selDim=null; renderNotes(); renderDims(); }
+  if(o&&openGroup&&o.gid!==openGroup){ openGroup=null; hint(HINTS.select); }
+  if(o&&g&&g.o===o&&geoEditable(o)) return geoClick(o,g,shift);
+  clearEsel();
   if(!o){ if(!shift){ sel.clear(); if(openGroup){openGroup=null; hint(HINTS.select);} } }
   else {
     if(openGroup&&o.gid!==openGroup){ openGroup=null; hint(HINTS.select); }
@@ -5012,11 +5343,19 @@ function clickSelect(shift){
   rebuild(false);
 }
 function applyPaint(o,v){ if(v.startsWith('mat:')) o.mat=v.slice(4); else { o.color=v; delete o.mat; } }
-function paintClick(){ const h=pickAny(); if(!h) return; snapshot(); idsFor(objById(h.object.userData.id)).forEach(i=>{ const o=objById(i); if(o.type!=='img') applyPaint(o,opts.paint); }); rebuild(); }
-function removeHit(){ const h=pickAny(); if(!h) return false; const ids=new Set(idsFor(objById(h.object.userData.id))); objs=objs.filter(o=>!ids.has(o.id)); prune(); return true; }
+function paintClick(){
+  const g=pickGeo();
+  if(g&&geoEditable(g.o)){ if(g.k!=='f') return; snapshot(); const fs=esel.o===g.o.id&&esel.f.has(g.id)?[...esel.f]:[g.id];
+    for(const f of fs){ const F=g.o.b.F.get(f); if(!F) continue; if(opts.paint.startsWith('mat:')){ F.m=opts.paint.slice(4); delete F.c; } else { F.c=opts.paint; delete F.m; } }
+    g.o.b.rev++; return rebuild(); }
+  const h=pickAny(); if(!h) return; snapshot(); idsFor(objById(h.object.userData.id)).forEach(i=>{ const o=objById(i); if(o.type!=='img') applyPaint(o,opts.paint); }); rebuild(); }
+function removeHit(){ const g=pickGeo(); if(g&&geoEditable(g.o)){ if(g.k!=='e') return false; g.o.b.deleteEdges(curveOf(g.o.b,g.id)); clearEsel(); return true; }
+  const h=pickAny(); if(!h) return false; const ids=new Set(idsFor(objById(h.object.userData.id))); objs=objs.filter(o=>!ids.has(o.id)); prune(); return true; }
 function eraseHover(){ if(removeHit()){ T.n++; rebuild(false,false); } }
-function eraseClick(){ if(!pickAny()) return; snapshot(); removeHit(); rebuild(); }
-function delSel(){ if(!sel.size) return toast('Select something to delete'); snapshot(); objs=objs.filter(o=>!sel.has(o.id)); sel.clear(); prune(); rebuild(); }
+function eraseClick(){ if(!pickAny()&&!pickGeo()) return; snapshot(); removeHit(); rebuild(); }
+function delSel(){
+  if(eselN()){ const o=objById(esel.o); if(!o){ clearEsel(); return rebuild(false); } snapshot(); o.b.deleteEdges([...esel.e]); o.b.deleteFaces([...esel.f].filter(f=>o.b.F.has(f))); clearEsel(); return rebuild(); }
+  if(!sel.size) return toast('Select something to delete'); snapshot(); objs=objs.filter(o=>!sel.has(o.id)); sel.clear(); prune(); rebuild(); }
 function addObj(o,D){ snapshot(); Object.assign(o,{id:nextId++,color:o.color||DEF}); if(D){ o.q=D.q.toArray(); if(D.host) o.host=D.host; } if(openGroup) o.gid=openGroup; objs.push(o); sel=new Set([o.id]); return o; }
 
 /* rectangle & circle on any plane */
@@ -5037,23 +5376,25 @@ function updShape(){
   }
 }
 function finishShape(){ updShape(); if(T.p1) createShape(T.p0,T.p1,T.D); }
-function createShape(p0,p1,D,vals){
-  let o;
-  if(tool==='rect'){
+function createShape(p0,p1,D,vals,seg){
+  const k=tool; let pts, r=0, n=seg||T.seg||48;
+  if(k==='rect'){
     const [a0,b0]=toPl(D,p0),[a1,b1]=toPl(D,p1); let da=a1-a0,db=b1-b0;
     if(vals){ da=(Math.sign(da)||1)*vals[0]; db=(Math.sign(db)||1)*(vals[1]??vals[0]); }
     if(Math.abs(da)<MIN||Math.abs(db)<MIN) return;
-    const c=fromPl(D,a0+da/2,b0+db/2);
-    o={type:'box',x:c.x,y:c.y,z:c.z,w:Math.abs(da),d:Math.abs(db),h:0};
-    lastOp={k:'rect',D,a0,b0,sa:Math.sign(da)||1,sb:Math.sign(db)||1};
+    pts=rectCorners(D,a0,b0,a0+da,b0+db);
   } else {
-    const r=vals?vals[0]:p1.distanceTo(p0); if(r<MIN) return;
-    o={type:'cyl',x:p0.x,y:p0.y,z:p0.z,r,h:0,seg:T.seg||48}; lastOp={k:'circle'};
+    r=vals?vals[0]:p1.distanceTo(p0); if(r<MIN) return;
+    const [ua,wa]=toPl(D,p1), [u0,w0]=toPl(D,p0), a0=Math.hypot(ua-u0,wa-w0)>1e-12?Math.atan2(wa-w0,ua-u0):0;
+    pts=[]; for(let i=0;i<n;i++){ const a=a0+i/n*2*PI; pts.push(p0.clone().addScaledVector(D.u,r*Math.cos(a)).addScaledVector(D.w,r*Math.sin(a))); }
   }
-  addObj(o,D); lastOp.id=o.id;
-  T={phase:0}; clearPreview(); showSnap(null); showTip(null); rebuild();
-  hint(o.host?'Shape drawn on a solid. Press P and push it in to cut a window or hole, or pull it out to add.':'Face created. Type a new size + Enter to adjust it, or press P and pull it out.');
+  T={phase:0}; clearPreview(); showSnap(null); showTip(null);
+  geoEdit((b,L)=>{ if(k==='rect') return b.addLoop(pts.map(L)); const cv=b.cv++, c=L(p0), e=L(p0.clone().add(D.n)); b.C[cv]={c,r,n:[e[0]-c[0],e[1]-c[1],e[2]-c[2]],seg:n}; return b.addLoop(pts.map(L),{cv}); },D);
+  lastOp={k,geo:true,args:[p0.clone(),p1.clone(),D],seg:n,u:undoStack.length};
+  hint(D.host?'Drawn on a solid object, so it sits on top. To cut into the solid, select it and Explode it (Shift+G) first.':'Face made. Type a new size + Enter to change it, or press P to pull it into a solid.');
 }
+/* change the shape just drawn (typed size or sides) */
+function redoShape(vals,seg){ if(lastOp.u!==undoStack.length) return toast('Draw a new shape to type its size'); setState(undoStack.pop()); const [p0,p1,D]=lastOp.args; createShape(p0,p1,D,vals,seg||lastOp.seg); }
 
 /* line → face or open path */
 const lineCol=v=>{const k=axisOf(v);return k?AXC[k]:0x6b2fb3;};
@@ -5076,7 +5417,10 @@ function lineClick(){
   if(r.close) return closePoly();
   addLinePoint(r.p);
 }
-function addLinePoint(p){ if(p.distanceTo(T.pts.at(-1))<MIN) return; T.pts.push(p.clone()); updLine(); }
+function addLinePoint(p){ const last=T.pts.at(-1); if(p.distanceTo(last)<MIN) return; const keep=T, nf=geoTarget().b.F.size;
+  const {o}=geoEdit((b,L)=>b.addEdge(L(last),L(p)),T.D); T=keep; T.pts.push(p.clone());
+  if(o.b.F.size>nf){ T={phase:0}; clearPreview(); showSnap(null); showTip(null); return hint('Face made. Press P to pull it into a solid.'); }
+  updLine(); }
 function updLine(){
   const D=T.pts?T.D:drawPlane(), r=linePoint(D); showSnap(r&&r.snap);
   if(!T.pts||!r) return;
@@ -5090,20 +5434,8 @@ function updLine(){
   showTip(r.close?'Close face':r.snap?r.snap.k:k?`On ${AXN[k]} axis`:r.inf?'Along the face':null);
 }
 function planeLocal(pts,D){ const c=pts.reduce((a,p)=>a.add(p),V3()).divideScalar(pts.length); return {c,loc:pts.map(p=>{const v=p.clone().sub(c);return[r5(v.dot(D.u)),r5(v.dot(D.w))];})}; }
-function closePoly(){
-  const {c,loc}=planeLocal(T.pts,T.D);
-  if(Math.abs(area2(loc))<1e-6){ toast('That shape has no area'); return cancelTool(); }
-  addObj({type:'poly',x:c.x,y:c.y,z:c.z,h:0,pts:loc},T.D);
-  T={phase:0}; clearPreview(); showSnap(null); showTip(null); rebuild();
-  hint('Face closed. Press P to pull it into a solid (or push it into the solid it is on), or use it as a Follow Me profile.');
-}
-function finishPath(){
-  if(!T.pts||T.pts.length<2) return toast('Click at least two points for a path');
-  const pts=T.pts.filter((p,i)=>i===0||p.distanceTo(T.pts[i-1])>MIN), {c,loc}=planeLocal(pts,T.D);
-  addObj({type:'path',x:c.x,y:c.y,z:c.z,h:0,color:'#6b2fb3',pts:loc},{...T.D,host:null});
-  T={phase:0}; clearPreview(); showSnap(null); showTip(null); rebuild();
-  hint('Path kept. Use Follow Me (W) to sweep a profile along it.');
-}
+function closePoly(){ const first=T.pts[0]; addLinePoint(first); if(T.pts){ T={phase:0}; clearPreview(); showSnap(null); showTip(null); } }
+function finishPath(){ T={phase:0}; clearPreview(); showSnap(null); showTip(null); hint(HINTS[tool]); }
 
 /* background worker for cutting and joining (falls back to this thread if it can't start) */
 let csgW=null, csgSeq=0; const csgWait=new Map();
@@ -5197,9 +5529,11 @@ function arcClick(){
   updArc(); commitArc();
 }
 function commitArc(){
-  const pts=arcPoints(T.D,T.pts.at(-1),T.ae,T.bulge||0), close=T.closeArc;
-  if(close){ pts.pop(); T.pts.push(...pts); delete T.ae; return closePoly(); }
-  T.pts.push(...pts); delete T.ae; T.bulge=0; updArc();
+  const A=T.pts.at(-1), pts=arcPoints(T.D,A,T.ae,T.bulge||0), close=T.closeArc, keep=T;
+  geoEdit((b,L)=>{ const straight=pts.length<2, cv=straight?0:b.cv++; if(cv) b.C[cv]={arc:1}; return b.addPath([A,...pts].map(L),cv?{cv}:{}); },T.D);
+  T=keep; delete T.ae; T.bulge=0;
+  if(close){ T={phase:0}; clearPreview(); showSnap(null); showTip(null); return; }
+  T.pts.push(...pts); updArc();
 }
 function updArc(){
   const D=T.pts?T.D:drawPlane();
@@ -5228,6 +5562,12 @@ function applyPush(st,s){
 function startPush(){
   const h=pickFace(); if(!h) return toast('Click a face to push or pull it');
   const o=objById(h.object.userData.id), n=h.face.normal; let key;
+  if(isGeo(o)){
+    if(!geoEditable(o)) return toast('Double-click the group to edit inside it, then push/pull its faces');
+    const fid=h.object.userData.fid[h.faceIndex], F=o.b.F.get(fid); if(!F) return;
+    snapshot(); T={phase:1,dragStart:true,began:true,geo:true,id:o.id,fid,orig:o.b.clone(),axis:V3(...F.n).applyQuaternion(Q(o)).normalize(),anchor:h.point.clone(),s:0,copy:!!down?.ctrl};
+    clearEsel(); setHover(null); return;
+  }
   if(o.type==='img') return toast('Images are flat references. Draw over them, then push/pull your shapes.');
   if(o.type==='mesh'){
     const R=meshRegion(o,h.faceIndex); if(!R) return toast('Couldn’t find a flat face there');
@@ -5250,6 +5590,7 @@ function updPush(){
   let s=sv?sv.p.clone().sub(T.anchor).dot(T.axis):rayLineParam(T.anchor,T.axis);
   if(s===null) return; if(!sv) s=gs(s);
   T.s=s; showSnap(sv);
+  if(T.geo){ geoPush(T,s); rebuild(false,false); setV(fmt(Math.abs(s))); showTip(sv?'Match '+sv.k.toLowerCase():null); clearPreview(); pLine([T.anchor,T.anchor.clone().addScaledVector(T.axis,s)],0x1f6bff,true); return; }
   if(T.mesh){
     clearPreview(); setV(fmt(Math.abs(s))); showTip(sv?'Match '+sv.k.toLowerCase():s<0?'Push in (removes material)':'Pull out (adds material)');
     if(Math.abs(s)>1e-6){ const g=prismGeomFor(T.R,s), col=s<0?0xd23b2e:0x1f6bff;
@@ -5263,8 +5604,10 @@ function updPush(){
   clearPreview(); pLine([T.anchor,T.anchor.clone().addScaledVector(T.axis,s)],cutting?0xd23b2e:0x1f6bff,true);
 }
 function finishPush(){ updPush(); commitPush(); }
+function geoPush(st,s){ const o=objById(st.id); o.b=st.orig.clone(); if(Math.abs(s)>1e-9) o.b.pushPull(st.fid,s,{copy:st.copy}); o.b.rev++; }
 function commitPush(){
   if(Math.abs(T.s)<1e-6) return cancelTool();
+  if(T.geo){ geoPush(T,T.s); lastOp={k:'push',geo:true,id:T.id,fid:T.fid,orig:T.orig,copy:T.copy,sign:T.s<0?-1:1}; T={phase:0}; clearPreview(); showSnap(null); showTip(null); return rebuild(); }
   if(T.mesh){
     const st=T, o=objById(st.id); T={phase:0}; clearPreview(); showSnap(null); showTip(null);
     busy(async()=>{
@@ -5299,6 +5642,9 @@ function startOffset(){
   const h=pickFace(); if(!h) return toast('Click a face to offset');
   const o=objById(h.object.userData.id);
   if(o.type==='img') return toast('Draw over the image, then offset your shapes.');
+  if(isGeo(o)){ if(!geoEditable(o)) return toast('Double-click the group to edit inside it first');
+    const fid=h.object.userData.fid[h.faceIndex], F=o.b.F.get(fid); if(!F) return; const D=makeDP(wld(o,o.b.P(F.loops[0][0])),V3(...F.n).applyQuaternion(Q(o)),null);
+    T={phase:1,dragStart:true,mesh:true,geo:true,D,L:F.loops[0].map(v=>toPl(D,wld(o,o.b.P(v)))),d:0}; setHover(null); return; }
   if(o.type==='mesh'){ const R=meshRegion(o,h.faceIndex); if(!R) return toast('Couldn’t find a flat face there'); T={phase:1,dragStart:true,mesh:true,D:R.D,L:R.outer,d:0}; setHover(null); return; }
   if(o.h>=FLAT&&h.face.normal.y<0.99) return toast('Click the end face the shape was pulled out to');
   T={phase:1,dragStart:true,id:o.id,ly:o.h>=FLAT?o.h:0,L:localOutline(o),host:isSolid(o)?o.id:(o.host||null),d:0};
@@ -5323,7 +5669,8 @@ function offsetShape(src,d){
 function commitOffset(){
   if(Math.abs(T.d)<MIN){ T={phase:0}; clearPreview(); return; }
   if(T.mesh){
-    const q=offsetPoly(T.L,T.d); if(area2(q)<1e-8){ toast('That offset is too large for this face'); return; }
+    const q=offsetPoly(T.L,T.d); if(Math.abs(area2(q))<1e-12){ toast('That offset is too large for this face'); return; }
+    if(T.geo){ const D=T.D; T={phase:0}; clearPreview(); geoEdit((b,L)=>b.addLoop(q.map(p=>L(fromPl(D,p[0],p[1])))),D); return hint('Offset drawn. Push it in (P) to cut a recess, or pull it out to add a frame or lip.'); }
     const {c,loc}=planeLocal(q.map(p=>fromPl(T.D,p[0],p[1])),T.D);
     addObj({type:'poly',x:c.x,y:c.y,z:c.z,h:0,pts:loc},T.D);
     T={phase:0}; clearPreview(); rebuild(); hint('Offset drawn. Push it in (P) to cut a recess, or pull it out to add a frame or lip.'); return;
@@ -5344,8 +5691,14 @@ function cloneObjs(ids){
     if(o.gid&&o.gid!==openGroup){ if(!gmap[o.gid]){ const g0=grpById(o.gid), ng={id:nextGid++,name:(g0?.name||'Group')+(g0?.cid?'':' copy'),...(g0?.cid?{cid:g0.cid}:{})}; groups.push(ng); gmap[o.gid]=ng.id; } o.gid=gmap[o.gid]; }
     return o; });
 }
-function applyMove(orig,d){ for(const g of orig){const o=objById(g.id); if(o){o.x=g.x+d.x;o.y=g.y+d.y;o.z=g.z+d.z;}} }
+function applyMove(orig,d){ if(orig.geo) return geoMoveApply(orig,d); for(const g of orig){const o=objById(g.id); if(o){o.x=g.x+d.x;o.y=g.y+d.y;o.z=g.z+d.z;}} }
 function startMove(){
+  const g=pickGeo();
+  if(eselN()||(g&&geoEditable(g.o))){
+    const st=geoGrab(g); if(!st) return; snapshot(); st.copy=!!(down.ctrl||copyMode);
+    const sv=snapVert(), p0=sv?sv.p.clone():g?g.p.clone():hHit(0);
+    T={phase:1,dragStart:true,began:true,copy:st.copy,ids:[],orig:st,anchor:p0||geoCenter(st),dir:V3()}; setHover(null); rebuild(false,false); return;
+  }
   const h=pickAny(); if(!h) return toast('Click an object to move it');
   const o=objById(h.object.userData.id); if(!sel.has(o.id)) sel=new Set(idsFor(o));
   snapshot(); const src=[...sel]; let ids=src; const copying=down.ctrl||copyMode;
@@ -5360,21 +5713,24 @@ function updMove(){
   else if(sv) d=sv.p.clone().sub(T.anchor);
   else { const p=hHit(T.anchor.y); if(!p) return; d=p.sub(T.anchor); d.x=gs(d.x); d.z=gs(d.z); d.y=0;
     if(Math.abs(d.z)<Math.abs(d.x)*0.07){d.z=0;inf='x';} else if(Math.abs(d.x)<Math.abs(d.z)*0.07){d.x=0;inf='z';} }
-  T.dir=d; applyMove(T.orig,d); rebuild(false,false); showSnap(sv);
-  clearPreview(); pLine([T.anchor,T.anchor.clone().add(d)],inf?AXC[inf]:0x15181c,true);
+  T.dir=d; if(T.orig.geo&&T.copy) geoCopyPreview(T.orig,d); else { applyMove(T.orig,d); rebuild(false,false); clearPreview(); } showSnap(sv);
+  pLine([T.anchor,T.anchor.clone().add(d)],inf?AXC[inf]:0x15181c,true);
   setV(fmt(d.length())); showTip(sv?sv.k:inf?`On ${AXN[inf]} axis`:null);
 }
 function finishMove(){ updMove(); commitMove(); }
 function commitMove(){
   if(T.dir.lengthSq()<1e-12&&!T.copy) return cancelTool();
+  if(T.orig.geo&&T.copy) applyMove(T.orig,T.dir);
   lastOp={k:'move',copy:T.copy,ids:T.ids,orig:T.orig,D:T.dir.clone(),dir:T.dir.lengthSq()>1e-12?T.dir.clone().normalize():V3(1,0,0),extra:[]};
-  T={phase:0}; clearPreview(); showSnap(null); showTip(null); rebuild();
+  T={phase:0}; snapSkip=null; clearPreview(); showSnap(null); showTip(null); rebuild();
   if(lastOp.copy) hint('Copied. Type x5 + Enter for 5 copies at this spacing, or /5 to divide the distance.');
 }
 function makeArray(n,divide){
   const L=lastOp; if(!L||L.k!=='move'||!L.copy) return toast('Copy something with Move first');
   if(!(n>=1&&n<=500)) return toast('Use a count from 1 to 500');
   snapshot();
+  if(L.orig.geo){ const st=L.orig, o=objById(st.id); if(!o) return; const step=divide?L.D.clone().divideScalar(n):L.D.clone(), dl=step.clone().applyQuaternion(Q(o).invert());
+    o.b=st.b.clone(); for(let k=1;k<=n;k++){ const c=st.b.copyOf(st.fs,st.es); c.transformAll(p=>[p[0]+dl.x*k,p[1]+dl.y*k,p[2]+dl.z*k]); o.b.merge(c); } o.b.rev++; rebuild(); return toast(`${n} cop${n===1?'y':'ies'} placed`); }
   objs=objs.filter(o=>!L.extra.includes(o.id)); L.extra=[];
   const step=divide?L.D.clone().divideScalar(n):L.D.clone();
   applyMove(L.orig,step);
@@ -5385,20 +5741,23 @@ function makeArray(n,divide){
 /* rotate about any axis */
 const origRot=ids=>ids.map(i=>{const q=objById(i);return{id:i,x:q.x,y:q.y,z:q.z,q:[...(q.q||[0,0,0,1])]};});
 function applyRot(orig,pv,axis,da){
+  if(orig.geo) return geoRotApply(orig,pv,axis,da);
   const R=new THREE.Quaternion().setFromAxisAngle(axis,da);
   for(const g of orig){ const o=objById(g.id); if(!o) continue; setP(o,V3(g.x,g.y,g.z).sub(pv).applyQuaternion(R).add(pv)); o.q=R.clone().multiply(new THREE.Quaternion().fromArray(g.q)).toArray().map(r5); }
 }
 function selBounds(ids){ const b=new THREE.Box3(), s=new Set(ids); meshes.concat(lines).forEach(m=>{ if(s.has(m.userData.id)) b.expandByObject(m); }); return b; }
 function startRot(){
-  const h=pickAny(); if(!h) return toast('Click an object to rotate it');
-  const o=objById(h.object.userData.id); if(!sel.has(o.id)) sel=new Set(idsFor(o));
-  const ids=[...sel], pv=selBounds(ids).getCenter(V3()), axis=AX[axisLock||'y'];
+  const g=pickGeo(); let gst=null;
+  if(eselN()||(g&&geoEditable(g.o))){ gst=geoGrab(g); if(!gst) return; }
+  const h=gst?null:pickAny(); if(!gst&&!h) return toast('Click an object to rotate it');
+  if(!gst){ const o=objById(h.object.userData.id); if(!sel.has(o.id)) sel=new Set(idsFor(o)); }
+  const ids=gst?[]:[...sel], pv=gst?geoCenter(gst):selBounds(ids).getCenter(V3()), axis=AX[axisLock||'y'];
   const p=planeHit(pv,axis); if(!p) return toast('Orbit a little so you can see the rotation plane');
   let e1=p.clone().sub(pv); e1.addScaledVector(axis,-e1.dot(axis));
   if(e1.length()<1e-6){ e1=Math.abs(axis.y)>0.9?V3(1,0,0):V3(0,1,0); e1.addScaledVector(axis,-e1.dot(axis)); }
   const r=Math.max(.5,e1.length()); e1.normalize();
   snapshot();
-  T={phase:1,dragStart:true,began:true,ids,pv,axis,e1,e2:axis.clone().cross(e1),r,orig:origRot(ids),da:0};
+  T={phase:1,dragStart:true,began:true,ids,pv,axis,e1,e2:axis.clone().cross(e1),r,orig:gst||origRot(ids),da:0};
   setHover(null); rebuild(false,false);
 }
 function updRot(){
@@ -5414,7 +5773,7 @@ function finishRot(){ updRot(); commitRot(); }
 function commitRot(){
   if(Math.abs(T.da)<1e-6) return cancelTool();
   lastOp={k:'rot',orig:T.orig,pv:T.pv,axis:T.axis,sign:T.da<0?-1:1};
-  T={phase:0}; clearPreview(); showTip(null); rebuild();
+  T={phase:0}; snapSkip=null; clearPreview(); showTip(null); rebuild();
 }
 function rotSel(axisKey,deg){ const ids=[...sel]; if(!ids.length) return; snapshot(); applyRot(origRot(ids),selBounds(ids).getCenter(V3()),AX[axisKey],deg*PI/180); rebuild(); }
 
@@ -5426,7 +5785,8 @@ function axisPerm(o){ // object's local axes as world axes (index and sign) when
   return out;
 }
 function scaleOne(o,g,anchor,f){
-  Object.assign(o,clone(g)); const p=P(g).sub(anchor); setP(o,V3(anchor.x+p.x*f.x,anchor.y+p.y*f.y,anchor.z+p.z*f.z));
+  Object.assign(o,clone(g));
+  if(o.type==='geo'){ o.b.transformAll(p=>{ const w=wld(g,p).sub(anchor); return loc(g,V3(anchor.x+w.x*f.x,anchor.y+w.y*f.y,anchor.z+w.z*f.z)); }); if(f.x*f.y*f.z<0) for(const fid of [...o.b.F.keys()]) o.b.flipFace(fid); return; } const p=P(g).sub(anchor); setP(o,V3(anchor.x+p.x*f.x,anchor.y+p.y*f.y,anchor.z+p.z*f.z));
   const uni=Math.abs(f.x-f.y)<1e-9&&Math.abs(f.y-f.z)<1e-9, perm=axisPerm(g);
   const fa=[f.x,f.y,f.z], l=perm?perm.map(i=>fa[i]):null;
   if(uni){ const k=f.x; o.h=g.h*k; for(const key of ['w','d','r']) if(g[key]) o[key]=g[key]*k; if(g.pts) o.pts=g.pts.map(p=>[r5(p[0]*k),r5(p[1]*k)]); if(g.tri){ o.tri=g.tri.map(v=>r5(v*k)); o.mid=uid(); } if(g.ed) o.ed.s=g.ed.s*k; if(g.th){ o.th.p=g.th.p*k; o.th.d=g.th.d*k; } return; }
@@ -5486,6 +5846,7 @@ function scaleTyped(str){
 function followClick(){
   const h=pickAny(); if(!h) return toast(T.prof?'Click the path':'Click a flat profile face first');
   const o=objById(h.object.userData.id);
+  if(isGeo(o)) return toast('Follow Me works on shapes drawn before loose geometry for now. It’s coming to loose faces next.');
   if(!T.prof){
     if(o.type==='path'||o.type==='mesh'||o.type==='img'||o.h>=FLAT) return toast('Pick a flat face as the profile: draw its cross-section first');
     T={phase:1,prof:o.id}; sel=new Set([o.id]); rebuild(false); hint('Profile chosen. Now click the path: a drawn path, a face, or a solid (follows its end edge).'); return;
@@ -5630,6 +5991,7 @@ function chamferEdge(){
 }
 function chamferClick(){
   const h=pickFace(); if(!h) return; const o=objById(h.object.userData.id);
+  if(isGeo(o)) return toast('Chamfer and round work on shapes drawn before loose geometry for now. Coming to loose solids next.');
   if(o.type==='mesh'||opts.chm==='edge') return chamferEdge();
   if(!isSolid(o)) return toast('Chamfer works on solids: pull the face out first');
   const ed={k:opts.chk,s:opts.chs,e:opts.che};
@@ -5645,6 +6007,7 @@ function applyThread(o){
 function threadMsg(n){ const t=curThread(); return t?`${t.label} applied${n>1?` to ${n} cylinders`:''}${opts.thset?` · ⌀ ${fmt(t.d)}`:''}`:`Thread applied${n>1?` to ${n} cylinders`:''}`; }
 function threadClick(){
   const h=pickFace(); if(!h) return; const o=objById(h.object.userData.id);
+  if(isGeo(o)) return toast('Threads go on cylinders made before loose geometry for now. Coming to loose cylinders next.');
   if(!(o.type==='cyl'&&isSolid(o))) return toast('Threads go on cylinders');
   snapshot(); applyThread(o); rebuild(); toast(threadMsg(1));
 }
@@ -5688,7 +6051,7 @@ function instSig(gid){
   const ms=objs.filter(o=>o.gid===gid); if(!ms.length) return null;
   let next=ms.reduce((m,o)=>Math.max(m,o.ci??-1),-1)+1; ms.forEach(o=>{ if(o.ci==null) o.ci=next++; });
   ms.sort((a,b)=>a.ci-b.ci); const invA=M4(ms[0]).invert();
-  return ms.map(o=>[o.ci,gkey(o),o.color,invA.clone().multiply(M4(o)).elements.map(v=>Math.round(v*1e4)).join(',')].join(';')).join('|');
+  return ms.map(o=>[o.ci,o.type==='geo'?JSON.stringify(o.b.toJSON()):gkey(o),o.color,invA.clone().multiply(M4(o)).elements.map(v=>Math.round(v*1e4)).join(',')].join(';')).join('|');
 }
 function syncAll(){
   const byC=new Map(); groups.forEach(g=>{ if(g.cid) (byC.get(g.cid)||byC.set(g.cid,[]).get(g.cid)).push(g.id); });
@@ -5707,13 +6070,21 @@ function makeComponent(){
 }
 function makeUnique(){ const g=grpById(objById([...sel][0])?.gid); if(!g?.cid) return; snapshot(); g.cid=groups.reduce((m,x)=>Math.max(m,x.cid||0),0)+1; g.name=g.name.replace(/ copy$/,'')+' (unique)'; rebuild(); toast('This copy is no longer linked'); }
 function makeGroup(){
+  if(eselN()){ const o=objById(esel.o); if(!o) return;
+    if(o.gid) return toast('Groups inside groups aren’t supported yet. Close this group first.');
+    snapshot(); const nb=o.b.extract([...esel.f],[...esel.e]); const g={id:nextGid++,name:'Group '+(groups.length+1)}; groups.push(g);
+    const no={id:nextId++,type:'geo',x:o.x,y:o.y,z:o.z,q:(o.q||[0,0,0,1]).slice(),h:0,color:o.color,b:nb,gid:g.id}; if(o.mat) no.mat=o.mat;
+    objs.push(no); clearEsel(); sel=new Set([no.id]); rebuild(); return toast(g.name+' made'); }
   if(!sel.size) return toast('Select objects to group'); snapshot();
   const g={id:nextGid++,name:'Group '+(groups.length+1)}; groups.push(g);
   [...sel].forEach(i=>objById(i).gid=g.id); openGroup=null; prune(); rebuild(); toast(g.name+' made');
 }
 function ungroup(){
-  const gids=new Set([...sel].map(i=>objById(i)?.gid).filter(Boolean)); if(!gids.size) return toast('Select a group to ungroup');
-  snapshot(); objs.forEach(o=>{ if(gids.has(o.gid)) delete o.gid; }); openGroup=null; prune(); rebuild();
+  const solids=[...sel].map(objById).filter(o=>o&&(!o.gid||o.gid===openGroup)&&!isGeo(o)&&!['img','path'].includes(o.type)&&(o.h>=FLAT||o.type==='mesh'||o.h<FLAT));
+  const gids=new Set([...sel].map(i=>objById(i)?.gid).filter(g=>g&&g!==openGroup));
+  if(!gids.size&&solids.length){ snapshot(); solids.forEach(explodeSolid); sel.clear(); rebuild(); return toast(solids.length===1?'Exploded into edges and faces':'Exploded '+solids.length+' objects into edges and faces'); }
+  if(!gids.size) return toast('Select a group or solid to explode');
+  snapshot(); for(const o of objs.filter(o=>gids.has(o.gid))){ if(isGeo(o)) explodeGeo(o); else delete o.gid; } openGroup=null; sel.clear(); prune(); rebuild();
 }
 function flip(axis){
   if(!sel.size) return; const ids=[...sel], c=selBounds(ids).getCenter(V3()), k=axis==='x'?0:2; snapshot();
@@ -5860,7 +6231,7 @@ function applyVCB(str){
   if(tool==='arc'){ const h=parseLen(str); if(!isFinite(h)) return toast('Type the bulge as a distance'); if(T.ae){ T.bulge=(T.bulge<0?-1:1)*Math.abs(h); return commitArc(); } return toast('Click the start and end of the arc first'); }
   const arr=str.match(/^(?:[x*]\s*(\d+)|(\d+)\s*x)$/i), div=str.match(/^\/\s*(\d+)$/);
   if(tool==='move'&&(arr||div)) return makeArray(+(arr?(arr[1]||arr[2]):div[1]),!!div);
-  if(tool==='circle'&&/^\d+\s*s$/i.test(str)){ const n=Math.max(3,Math.min(96,parseInt(str))); if(T.phase){T.seg=n;toast(n+' sides');} else if(lastOp?.k==='circle'){ const o=objById(lastOp.id); if(o){snapshot();o.seg=n;rebuild();} } else { T.seg=n; toast('Next circle: '+n+' sides'); } return; }
+  if(tool==='circle'&&/^\d+\s*s$/i.test(str)){ const n=Math.max(3,Math.min(96,parseInt(str))); if(T.phase){T.seg=n;toast(n+' sides');} else if(lastOp?.k==='circle'&&lastOp.geo){ redoShape(null,n); } else if(lastOp?.k==='circle'){ const o=objById(lastOp.id); if(o){snapshot();o.seg=n;rebuild();} } else { T.seg=n; toast('Next circle: '+n+' sides'); } return; }
   if(tool==='dim'){ const v=parseLen(str); if(!isFinite(v)) return toast('Type the offset as a distance'); if(T.dB){ const d=(T.off&&T.off.lengthSq()>1e-12?T.off.clone().normalize():dimPerp(T.dA,T.dB)).multiplyScalar(Math.abs(v)); T.off=d; return commitDim(); } return toast('Click the two points to measure first'); }
   if(tool==='scale'){ if(!T.sc) return toast('Click an object first'); return scaleTyped(str); }
   if(tool==='rotate'){
@@ -5877,6 +6248,7 @@ function applyVCB(str){
   switch(tool){
     case 'rect': case 'circle':
       if(T.phase) createShape(T.p0,T.p1||T.p0,T.D,v.map(Math.abs));
+      else if(lastOp?.geo&&lastOp.k===tool) redoShape(v.map(Math.abs));
       else if(lastOp&&(lastOp.k==='rect'||lastOp.k==='circle')){ const o=objById(lastOp.id); if(!o) return; snapshot();
         if(lastOp.k==='rect'){ const L=lastOp, da=L.sa*a, db=L.sb*Math.abs(v[1]??v[0]); o.w=Math.abs(da); o.d=Math.abs(db); setP(o,fromPl(L.D,L.a0+da/2,L.b0+db/2)); } else o.r=a;
         rebuild(); }
@@ -5886,7 +6258,8 @@ function applyVCB(str){
       else toast('Click a start point and point the line first');
       break;
     case 'push':
-      if(T.phase){ T.s=(T.s<0?-1:1)*v[0]; if(!T.mesh) applyPush(T,T.s); commitPush(); }
+      if(T.phase){ T.s=(T.s<0?-1:1)*v[0]; if(!T.mesh&&!T.geo) applyPush(T,T.s); commitPush(); }
+      else if(lastOp?.k==='push'&&lastOp.geo){ snapshot(); geoPush(lastOp,lastOp.sign*v[0]); rebuild(); }
       else if(lastOp?.k==='push'){ snapshot(); applyPush(lastOp,lastOp.sign*v[0]); rebuild(); }
       break;
     case 'offset':
@@ -5934,7 +6307,7 @@ const PAL=['#e9e6df','#ffffff','#d9c5a0','#c9b79c','#b5651d','#a0522d','#8d99ae'
 const sw=(cur,ctx)=>`<div class="sw" data-sw="${ctx}">${PAL.map(c=>`<button data-c="${c}" style="background:${c}" aria-label="Color ${c}" aria-pressed="${c===cur}"></button>`).join('')}</div><div class="sw" data-sw="${ctx}">${Object.keys(MATS).map(k=>`<button data-m="${k}" title="${MATS[k].name}" style="background:url(${matInfo(k).thumb}) center/cover" aria-label="${MATS[k].name}" aria-pressed="${cur==='mat:'+k}"></button>`).join('')}</div>`;
 const segc=(key,items)=>`<div class="seg">${items.map(([v,l])=>`<button data-opt="${key}" data-v="${v}" aria-pressed="${opts[key]===v}">${l}</button>`).join('')}</div>`;
 const inp=(id,label,value,attr='')=>`<div class="row"><label for="${id}">${label}</label><input id="${id}" ${attr} inputmode="decimal" value="${value}"></div>`;
-const KEYS=[['Space','Select'],['L','Line'],['A','Arc'],['R','Rectangle'],['C','Circle'],['P','Push/Pull'],['F','Offset'],['W','Follow Me'],['M','Move'],['Q','Rotate'],['S','Scale'],['K','Chamfer'],['J','Thread'],['B','Paint'],['T','Tape'],['D','Dimension'],['N','Text note'],['E','Eraser'],['O','Orbit'],['G / Shift+G','Group / ungroup'],['Ctrl+Shift+C','Make component'],['H / Shift+H','Hide / show all'],['X','Section cut'],['Shift+Z','Fit view'],['Ctrl+Z','Undo'],['↑ → ←','Axis lock']];
+const KEYS=[['Space','Select'],['L','Line'],['A','Arc'],['R','Rectangle'],['C','Circle'],['P','Push/Pull'],['F','Offset'],['W','Follow Me'],['M','Move'],['Q','Rotate'],['S','Scale'],['K','Chamfer'],['J','Thread'],['B','Paint'],['T','Tape'],['D','Dimension'],['N','Text note'],['E','Eraser'],['O','Orbit'],['G / Shift+G','Group / explode'],['Ctrl+Shift+C','Make component'],['H / Shift+H','Hide / show all'],['X','Section cut'],['Shift+Z','Fit view'],['Ctrl+Z','Undo'],['↑ → ←','Axis lock']];
 const eul=o=>new THREE.Euler().setFromQuaternion(Q(o),'YXZ');
 const deg=r=>+((r*180/PI)%360).toFixed(2);
 function val(o,k){
@@ -5951,7 +6324,7 @@ function measure(o){
   let area=0, vol=0;
   for(let i=0;i<n;i+=3){ const a=idx?idx.getX(i):i, b=idx?idx.getX(i+1):i+1, c=idx?idx.getX(i+2):i+2; A.fromBufferAttribute(p,a); B.fromBufferAttribute(p,b); C.fromBufferAttribute(p,c);
     const cr=B.clone().sub(A).cross(C.clone().sub(A)); area+=cr.length()/2; vol+=A.dot(B.clone().cross(C))/6; }
-  const r={area,vol:Math.abs(vol),flat:o.h<FLAT||o.type==='img'}; if(r.flat) r.area=o.type==='img'?o.w*o.d:area; // a flat face counts one side
+  const r={area,vol:Math.abs(vol),flat:o.type==='geo'?Math.abs(vol)<1e-12:o.h<FLAT||o.type==='img'}; if(r.flat) r.area=o.type==='img'?o.w*o.d:area; // a flat face counts one side
   if(measCache.size>500) measCache.clear(); measCache.set(k,r); return r;
 }
 function fmtA(a){ const u=UNITS[unit]; return (a*u.f*u.f).toLocaleString(undefined,{maximumFractionDigits:u.dp})+' '+u.s+'²'; }
@@ -6016,10 +6389,12 @@ function renderPanel(){
     h+=`<h2>${esc(nameOf(o))}</h2><div class="row"><label for="oname">Name</label><input id="oname" value="${esc(o.name||'')}" placeholder="${esc(nameOf(o))}"></div><!--TAG--><p class="muted">Sizes in ${unit==='fin'?'inches (fractions like 1 3/16 work)':unit==='in'?'inches':UNITS[unit].s} · type a value and press Enter${o.type==='mesh'?' · height '+fmt(o.h):''}</p>`
      +F.map(([k,l])=>inp('f_'+k.replace('.','_'),l,val(o,k),`data-k="${k}"`)).join('')
      +(o.type==='path'||o.type==='img'?'':sw(o.mat?'mat:'+o.mat:o.color,'obj')+`<div class="row"><label for="oc">Custom color</label><input type="color" id="oc" value="${o.color}"></div>`)
-     +`<div class="acts">${o.h<FLAT&&o.type!=='path'?'<button class="btn pri" data-a="push">Push/Pull</button>':''}${o.ed?'<button class="btn" data-a="noed">Remove edge</button>':''}${o.th?`<button class="btn" data-a="hand">${o.th.hand==='L'?'Left':'Right'}-hand ⇄</button><button class="btn" data-a="noth">Remove thread</button>`:''}<button class="btn" data-a="group">Make group</button><button class="btn" data-a="comp">Make component</button><button class="btn" data-a="hide">Hide</button></div>`+xf+`<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
+     +`<div class="acts">${o.type!=='path'&&o.type!=='img'&&!isGeo(o)?'<button class="btn" data-a="ungroup" title="Turn it into edges and faces you can edit one by one (Shift+G)">Explode</button>':''}${o.h<FLAT&&o.type!=='path'&&!isGeo(o)?'<button class="btn pri" data-a="push">Push/Pull</button>':''}${o.ed?'<button class="btn" data-a="noed">Remove edge</button>':''}${o.th?`<button class="btn" data-a="hand">${o.th.hand==='L'?'Left':'Right'}-hand ⇄</button><button class="btn" data-a="noth">Remove thread</button>`:''}<button class="btn" data-a="group">Make group</button><button class="btn" data-a="comp">Make component</button><button class="btn" data-a="hide">Hide</button></div>`+xf+`<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
   } else if(list.length>1){
     const ns=list.filter(isSolid).length;
     h+=`<h2>${list.length} objects</h2><!--TAG-->${ns>1?`<p class="muted">Union joins solids, Subtract cuts the others out of the first one you picked, Intersect keeps only the overlap.</p><div class="acts"><button class="btn pri" data-a="union">Union</button><button class="btn pri" data-a="subtract">Subtract</button><button class="btn pri" data-a="intersect">Intersect</button></div>`:''}${sw('', 'obj')}<div class="acts"><button class="btn" data-a="group">Make group</button><button class="btn" data-a="comp">Make component</button>${gids.length?'<button class="btn" data-a="ungroup">Ungroup</button>':''}<button class="btn" data-a="hide">Hide</button></div>${xf}<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
+  } else if(eselN()){
+    h+=geoPanel();
   } else if(!h){
     h+=`<h2>Entity info</h2><p class="muted">Nothing selected.</p><details><summary class="muted" style="cursor:pointer">Keyboard shortcuts</summary><div class="keys">${KEYS.map(([a,b])=>`<kbd>${a}</kbd><span>${b}</span>`).join('')}</div></details>`;
   }
@@ -6181,7 +6556,13 @@ const usedImages=()=>{ const u={}; for(const o of objs) if(o.type==='img'&&image
 function persist(){ try{ localStorage.setItem(KEY,JSON.stringify({unit,objs,groups,tags,dims,guides,notes,scenes,sun:sunS,images:usedImages()})); }catch{ if(!warned){ warned=true; toast('Model too big to autosave here. Export a project file to keep it.'); } } }
 function sanitize(d){
   const ok=n=>typeof n==='number'&&isFinite(n), list=Array.isArray(d.objs)?d.objs:[];
+  const okB=b=>{ try{ if(!b||!Array.isArray(b.v)||!Array.isArray(b.e)||!Array.isArray(b.f)||!ok(b.n)) return false;
+      const vs=new Set(); for(const v of b.v){ if(!Array.isArray(v)||v.length!==4||!v.every(ok)) return false; vs.add(v[0]); }
+      for(const e of b.e) if(!Array.isArray(e)||e.length<3||!e.every(ok)||!vs.has(e[1])||!vs.has(e[2])||e[1]===e[2]) return false;
+      for(const f of b.f) if(!f||!ok(f.i)||!Array.isArray(f.n)||f.n.length!==3||!f.n.every(ok)||!Array.isArray(f.l)||!f.l.length||!f.l.every(l=>Array.isArray(l)&&l.length>=3&&l.every(v=>vs.has(v)))) return false;
+      return true; }catch{ return false; } };
   const good=o=>o&&ok(o.x)&&ok(o.y)&&ok(o.z)&&ok(o.h)&&(
+    o.type==='geo'?okB(o.b):
     o.type==='box'?ok(o.w)&&ok(o.d):o.type==='cyl'?ok(o.r):o.type==='poly'?Array.isArray(o.pts)&&o.pts.length>=3&&o.pts.every(p=>ok(p[0])&&ok(p[1])):
     o.type==='img'?ok(o.w)&&ok(o.d)&&typeof o.src==='string'&&!!(d.images||{})[o.src]:o.type==='path'?Array.isArray(o.pts)&&o.pts.length>=2&&o.pts.every(p=>ok(p[0])&&ok(p[1])):o.type==='mesh'?Array.isArray(o.tri)&&o.tri.length%9===0&&o.tri.length>0:false);
   const gs2=(Array.isArray(d.groups)?d.groups:[]).filter(g=>g&&ok(g.id)).map(g=>({id:g.id,name:String(g.name||'Group').slice(0,60),...(g.hidden?{hidden:true}:{}),...(ok(g.cid)?{cid:g.cid}:{})}));
@@ -6197,6 +6578,7 @@ function sanitize(d){
     if(q.ci!=null&&!ok(q.ci)) delete q.ci;
     if(q.mat!=null&&!MATS[q.mat]) delete q.mat;
     if(q.host) q.host=idMap.get(q.host); if(!q.host) delete q.host;
+    if(q.type==='geo'){ const b=Brep.from(q.b); for(const f of b.F.values()){ if(f.c!=null&&!/^#[0-9a-f]{6}$/i.test(f.c)) delete f.c; if(f.m!=null&&!MATS[f.m]) delete f.m; } const C={}; for(const [k,c] of Object.entries(b.C||{})) if(c&&typeof c==='object'){ const v=x=>Array.isArray(x)&&x.length===3&&x.every(ok); C[k]={...(v(c.c)?{c:c.c}:{}),...(ok(c.r)?{r:c.r}:{}),...(v(c.n)?{n:c.n}:{}),...(ok(c.seg)?{seg:c.seg}:{}),...(c.arc?{arc:1}:{})}; } b.C=C; q.b=b; }
     return q; });
   const dims2=(Array.isArray(d.dims)?d.dims:[]).filter(x=>x&&[x.a,x.b,x.o].every(v=>Array.isArray(v)&&v.length===3&&v.every(ok))).map((x,i)=>({id:i+1,a:x.a,b:x.b,o:x.o}));
   const v3=v=>Array.isArray(v)&&v.length===3&&v.every(ok);

@@ -44,6 +44,15 @@ python3 -m http.server 8000
 
 Connect this repository in Cloudflare Pages with **no build command** and **build output directory `/`**. Every push to `main` then deploys automatically.
 
-## Loose geometry engine (in progress)
+## Loose geometry (SketchUp style)
 
-`src/brep.js` holds the SketchUp-style geometry engine: a shared web of vertices, edges and faces with holes. Lines that close a flat loop make a face, a line across a face splits it, and deleting an edge removes the faces that use it (flat neighbours merge back into one). `python3 build-brep.py` copies it into `index.html`; `node tests/brep.test.mjs` runs its tests (needs `three` in `node_modules`).
+Everything you draw is loose edges and faces until you group it:
+
+- Lines that close a flat loop make a face; a line across a face splits it; a loop inside a face makes a hole.
+- Click picks one face or edge (a whole circle or arc at once), double-click adds what touches it, triple-click picks everything connected. Delete removes just that: deleting an edge takes its faces with it, deleting a face keeps its edges. The Eraser removes edges.
+- Push/Pull works on any loose face: a cap whose sides run straight just moves, otherwise new sides are made; pushing onto the far side cuts a hole through. Curved sides shade smoothly.
+- Move and Rotate work on the selected faces and edges, and connected geometry stretches along; Ctrl-copies weld onto what they touch.
+- Make Group (G) wraps the selection into a group; Explode (Shift+G) puts a group's geometry back. Explode also turns older solid objects (and imported meshes) into editable edges and faces.
+- Offset works on loose faces. Follow Me, Chamfer and Thread still work on the older solid objects.
+
+`src/brep.js` is the engine; `python3 build-brep.py` copies it into `index.html`, and `node tests/brep.test.mjs` runs its tests (needs `three` in `node_modules`).

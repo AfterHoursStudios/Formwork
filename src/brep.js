@@ -15,10 +15,56 @@ function inPoly2(x,y,P){ let c=false; for(let i=0,j=P.length-1;i<P.length;j=i++)
 function onSeg2(x,y,P,tol){ for(let i=0;i<P.length;i++){ const a=P[i],b=P[(i+1)%P.length], dx=b[0]-a[0],dy=b[1]-a[1], L=dx*dx+dy*dy; let t=L?((x-a[0])*dx+(y-a[1])*dy)/L:0; t=Math.max(0,Math.min(1,t)); if(Math.hypot(a[0]+t*dx-x,a[1]+t*dy-y)<tol) return true; } return false; }
 
 class Brep{
-  constructor(){ this.V=new Map(); this.E=new Map(); this.F=new Map(); this.K=new Map(); this.A=new Map(); this.H=new Map(); this.n=1; this.cv=1; }
+  /* loose geometry from a triangle soup [x,y,z, x,y,z, x,y,z, ...]: flat neighbours merge into faces,
+     edges between gently curving faces turn smooth */
+  static fromTriangles(tri,softDeg=20){
+    const b=new Brep(), key=(x,y,z)=>Math.round(x*2e6)+','+Math.round(y*2e6)+','+Math.round(z*2e6), vid=new Map(), pos=[];
+    const V=(x,y,z)=>{ const k=key(x,y,z); let i=vid.get(k); if(i==null){ i=pos.length; pos.push([x,y,z]); vid.set(k,i); } return i; };
+    const T=[], N=[];
+    for(let i=0;i+8<tri.length;i+=9){ const a=V(tri[i],tri[i+1],tri[i+2]), c=V(tri[i+3],tri[i+4],tri[i+5]), d=V(tri[i+6],tri[i+7],tri[i+8]); if(a===c||c===d||d===a) continue;
+      const n=vcross(vsub(pos[c],pos[a]),vsub(pos[d],pos[a])); if(vlen(n)<1e-14) continue; T.push([a,c,d]); N.push(vnorm(n)); }
+    // triangles sharing an edge, flat and in line, join one region
+    const par=T.map((t,i)=>i), root=i=>{ while(par[i]!==i) i=par[i]=par[par[i]]; return i; }, dirE=new Map();
+    T.forEach((t,i)=>{ for(let k=0;k<3;k++) dirE.set(t[k]+'>'+t[(k+1)%3],i); });
+    T.forEach((t,i)=>{ for(let k=0;k<3;k++){ const j=dirE.get(t[(k+1)%3]+'>'+t[k]); if(j==null||j<i) continue; if(vdot(N[i],N[j])>1-1e-6&&Math.abs(vdot(N[i],vsub(pos[T[j][0]],pos[t[0]])))<1e-6){ const x=root(i),y=root(j); if(x!==y) par[y]=x; } } });
+    const reg=new Map(); T.forEach((t,i)=>{ const r=root(i); (reg.get(r)||reg.set(r,[]).get(r)).push(i); });
+    // boundary of each region, as directed edges chained into loops
+    const used=new Set(), faces=[];
+    for(const [r,ts] of reg){ const inR=new Set(ts), nxt=new Map();
+      for(const i of ts){ const t=T[i]; for(let k=0;k<3;k++){ const a=t[k],c=t[(k+1)%3], j=dirE.get(c+'>'+a); if(j!=null&&inR.has(j)) continue; nxt.set(a,(nxt.get(a)||[]).concat([c])); } }
+      const loops=[];
+      for(const [s0] of nxt){ while(nxt.get(s0)?.length){ const l=[s0]; let v=nxt.get(s0).pop(), guard=0; while(v!==s0&&guard++<100000){ l.push(v); const q=nxt.get(v); if(!q||!q.length) break; v=q.pop(); } if(v===s0&&l.length>=3) loops.push(l); } }
+      if(!loops.length) continue;
+      const n=N[ts[0]], area=l=>vdot(newell(l.map(v=>pos[v])),n);
+      loops.sort((x,y)=>Math.abs(area(y))-Math.abs(area(x)));
+      const outer=loops.filter(l=>area(l)>0); if(!outer.length) continue;
+      // a region can hold several outer loops (rare); each becomes its own face with the holes inside it
+      const [u,w]=basisOf(n), p2=v=>[vdot(pos[v],u),vdot(pos[v],w)];
+      const holes=loops.filter(l=>area(l)<0);
+      for(const o of outer){ const o2=o.map(p2), mine=holes.filter(h=>{ const q=p2(h[0]); return inPoly2(q[0],q[1],o2); }); faces.push({loops:[o,...mine],n}); }
+      loops.forEach(l=>l.forEach(v=>used.add(v)));
+    }
+    // vertices sitting along another face's boundary (T-junctions) are put into that boundary too
+    const H=new Map(), hk=p=>p.map(x=>Math.floor(x/1e-3)).join(); 
+    for(const v of used){ const k=hk(pos[v]); (H.get(k)||H.set(k,[]).get(k)).push(v); }
+    const near=(a,c)=>{ const lo=[0,1,2].map(i=>Math.floor(Math.min(pos[a][i],pos[c][i])/1e-3)), hi=[0,1,2].map(i=>Math.floor(Math.max(pos[a][i],pos[c][i])/1e-3)); if((hi[0]-lo[0]+1)*(hi[1]-lo[1]+1)*(hi[2]-lo[2]+1)>4000) return [...used]; const out=[]; for(let x=lo[0];x<=hi[0];x++)for(let y=lo[1];y<=hi[1];y++)for(let z=lo[2];z<=hi[2];z++){ const s=H.get(x+','+y+','+z); if(s) out.push(...s); } return out; };
+    for(const f of faces) f.loops=f.loops.map(l=>{ const out=[]; for(let i=0;i<l.length;i++){ const a=l[i],c=l[(i+1)%l.length], A=pos[a], d=vsub(pos[c],A), L2=vdot(d,d); out.push(a);
+        const mids=[]; for(const v of near(a,c)){ if(v===a||v===c) continue; const t=vdot(vsub(pos[v],A),d)/L2; if(t<=1e-9||t>=1-1e-9) continue; if(vlen(vsub(vadd(A,vsc(d,t)),pos[v]))<1e-7) mids.push([t,v]); }
+        mids.sort((x,y)=>x[0]-y[0]).forEach(m=>out.push(m[1])); } return out; });
+    // build it
+    const id=new Map(), VID=v=>{ if(!id.has(v)){ const i=b.n++; b._addV(i,pos[v].slice()); id.set(v,i); } return id.get(v); };
+    const fe=new Map();
+    for(const f of faces){ const loops=f.loops.map(l=>l.map(VID)); const fid=b.n++; b.F.set(fid,{loops,n:f.n});
+      for(const l of loops) for(let i=0;i<l.length;i++){ const a=l[i],c=l[(i+1)%l.length]; if(a===c) continue; if(b.edgeOf(a,c)==null) b._addE(b.n++,a,c,{}); const k=ekey(a,c); (fe.get(k)||fe.set(k,[]).get(k)).push(fid); } }
+    const cs=Math.cos(softDeg*Math.PI/180);
+    for(const [eid,e] of b.E){ const fs=fe.get(ekey(e.a,e.b))||[]; if(fs.length===2){ const d=vdot(b.F.get(fs[0]).n,b.F.get(fs[1]).n); if(d>cs&&d<1-1e-9) e.soft=true; } }
+    for(const v of [...b.V.keys()]) b.mergeAt(v);
+    b.rev++; return b;
+  }
+  constructor(){ this.V=new Map(); this.E=new Map(); this.F=new Map(); this.K=new Map(); this.A=new Map(); this.H=new Map(); this.C={}; this.n=1; this.cv=1; this.rev=0; this.uid=Brep.U=(Brep.U||0)+1; }
   /* ---- storage ---- */
-  toJSON(){ return {v:[...this.V].map(([i,p])=>[i,...p]), e:[...this.E].map(([i,e])=>[i,e.a,e.b,e.cv||0,e.soft?1:0,e.hid?1:0]), f:[...this.F].map(([i,f])=>({i,l:f.loops,n:f.n,c:f.c,m:f.m})), n:this.n, cv:this.cv}; }
-  static from(d){ const b=new Brep(); if(!d) return b; for(const [i,x,y,z] of d.v) b._addV(i,[x,y,z]); for(const [i,a,bb,cv,s,h] of d.e) b._addE(i,a,bb,{cv:cv||0,soft:!!s,hid:!!h}); for(const f of d.f) b.F.set(f.i,{loops:f.l,n:f.n,c:f.c,m:f.m}); b.n=d.n; b.cv=d.cv||1; return b; }
+  toJSON(){ return {v:[...this.V].map(([i,p])=>[i,...p]), e:[...this.E].map(([i,e])=>[i,e.a,e.b,e.cv||0,e.soft?1:0,e.hid?1:0]), f:[...this.F].map(([i,f])=>({i,l:f.loops,n:f.n,c:f.c,m:f.m})), c:this.C, n:this.n, cv:this.cv}; }
+  static from(d){ const b=new Brep(); if(!d) return b; for(const [i,x,y,z] of d.v) b._addV(i,[x,y,z]); for(const [i,a,bb,cv,s,h] of d.e) b._addE(i,a,bb,{cv:cv||0,soft:!!s,hid:!!h}); for(const f of d.f) b.F.set(f.i,{loops:f.l,n:f.n,c:f.c,m:f.m}); b.C=d.c&&typeof d.c==='object'?d.c:{}; b.n=d.n; b.cv=d.cv||1; return b; }
   clone(){ return Brep.from(JSON.parse(JSON.stringify(this.toJSON()))); }
   _hk(p){ const s=1e-4; return [Math.floor(p[0]/s),Math.floor(p[1]/s),Math.floor(p[2]/s)]; }
   _addV(id,p){ this.V.set(id,p); this.A.set(id,new Set()); const k=this._hk(p).join(); let s=this.H.get(k); if(!s) this.H.set(k,s=new Set()); s.add(id); }
@@ -50,6 +96,8 @@ class Brep{
     for(const [a,b,c] of tris){ let A=flat[a],B=flat[b],C=flat[c]; if(vdot(vcross(vsub(B,A),vsub(C,A)),f.n)<0) [B,C]=[C,B]; out.push(...A,...B,...C); }
     return out;
   }
+  /* all faces as one triangle list (for export, measuring and cutting) */
+  triangles(){ const out=[]; for(const f of this.F.keys()){ const t=this.triangulate(f); for(let i=0;i<t.length;i++) out.push(t[i]); } return out; }
   /* ---- editing ---- */
   /* split edge eid at existing vertex v; faces that use the edge get v in their loops */
   splitEdge(eid,v){
@@ -61,7 +109,7 @@ class Brep{
   /* split any edge whose interior holds vertex v */
   _splitAt(v){ const p=this.P(v); for(const [eid,e] of [...this.E]){ if(e.a===v||e.b===v) continue; const a=this.P(e.a),b=this.P(e.b),d=vsub(b,a),L=vdot(d,d); if(!L) continue; const t=vdot(vsub(p,a),d)/L; if(t<=0||t>=1) continue; if(vlen(vsub(vadd(a,vsc(d,t)),p))<BT) this.splitEdge(eid,v); } }
   /* add a straight edge from p to q (points), splitting and joining existing geometry; returns ids of the edges along p→q */
-  addEdge(p,q,o={}){ const ids=this._addEdgeRaw(p,q,o); this.heal(ids); return ids; }
+  addEdge(p,q,o={}){ const ids=this._addEdgeRaw(p,q,o); this.heal(ids); this.rev++; return ids; }
   _addEdgeRaw(p,q,o={}){
     const va=this.vert(p), vb=this.vert(q); if(va===vb) return [];
     this._splitAt(va); this._splitAt(vb);
@@ -83,8 +131,8 @@ class Brep{
     return ids;
   }
   /* add a closed loop of points (rectangles, circles, polygons); curve edges share an id */
-  addLoop(pts,o={}){ const ids=[]; for(let i=0;i<pts.length;i++) ids.push(...this._addEdgeRaw(pts[i],pts[(i+1)%pts.length],o)); this.heal(ids); return ids; }
-  addPath(pts,o={}){ const ids=[]; for(let i=0;i+1<pts.length;i++) ids.push(...this._addEdgeRaw(pts[i],pts[i+1],o)); this.heal(ids); return ids; }
+  addLoop(pts,o={}){ const ids=[]; for(let i=0;i<pts.length;i++) ids.push(...this._addEdgeRaw(pts[i],pts[(i+1)%pts.length],o)); this.heal(ids); this.rev++; return ids; }
+  addPath(pts,o={}){ const ids=[]; for(let i=0;i+1<pts.length;i++) ids.push(...this._addEdgeRaw(pts[i],pts[i+1],o)); this.heal(ids); this.rev++; return ids; }
 
   /* in-plane edges reachable from v0, with dangling ends pruned away */
   _planeGraph(v0,n,dpl){
@@ -118,14 +166,14 @@ class Brep{
   _region(fid){ const f=this.F.get(fid), {u,w,loops}=this.face2D(fid); return {fid,n:f.n,d:this.plane(fid).d,c:f.c,m:f.m,u,w,L:loops,loops:f.loops.map(l=>l.slice())}; }
   /* rebuild faces around the given edges: split faces they cross, make faces for closed loops, attach holes */
   heal(eids,keep=null){
-    eids=eids.filter(e=>this.E.has(e)); if(!eids.length) return [];
+    eids=eids.filter(e=>this.E.has(e)); if(!eids.length) return []; this.rev++;
     // faces that a new edge runs across get split: remove them and re-make their pieces
     const gone=[], oldHoles=[];
     for(const eid of eids){ const e=this.E.get(eid), mid=vsc(vadd(this.P(e.a),this.P(e.b)),0.5);
       for(const [fid,f] of [...this.F]) if(!this._loopsHave(f.loops,e.a,e.b)&&this.inFace(fid,mid)){ gone.push(this._region(fid)); this.F.delete(fid); } }
     const seeds=new Set(eids);
     for(const g of gone){ for(let i=1;i<g.loops.length;i++) oldHoles.push(g.loops[i]); for(const l of g.loops) for(let i=0;i<l.length;i++){ const e=this.edgeOf(l[i],l[(i+1)%l.length]); if(e!=null) seeds.add(e); } }
-    const made=this._makeFaces([...seeds],gone,keep);
+    const made=this._makeFaces([...seeds],keep?[...gone,...keep]:gone,!!keep);
     this._attachHoles(made,oldHoles);
     return made;
   }
@@ -173,10 +221,11 @@ class Brep{
     }
   }
   _loopClosed(l){ for(let i=0;i<l.length;i++) if(this.edgeOf(l[i],l[(i+1)%l.length])==null) return false; return true; }
+  flipFace(fid){ const f=this.F.get(fid); if(!f) return; f.loops=f.loops.map(l=>l.slice().reverse()); f.n=vsc(f.n,-1); this.rev++; }
   /* ---- deleting ---- */
-  deleteFaces(fids){ for(const f of fids) this.F.delete(f); }
+  deleteFaces(fids){ for(const f of fids) this.F.delete(f); this.rev++; }
   deleteEdges(eids){
-    eids=eids.filter(e=>this.E.has(e)); if(!eids.length) return;
+    eids=eids.filter(e=>this.E.has(e)); if(!eids.length) return; this.rev++;
     const fs=new Set(); for(const e of eids) for(const f of this.facesOfEdge(e)) fs.add(f);
     const regions=[...fs].map(fid=>this._region(fid));
     const seeds=new Set();
@@ -200,6 +249,139 @@ class Brep{
     const o={cv:e1.cv,soft:e1.soft,hid:e1.hid}; this._delE(es[0]); this._delE(es[1]); this._delV(v); this._addE(this.n++,a,b,o);
     for(const f of this.F.values()) f.loops=f.loops.map(l=>l.filter(x=>x!==v));
     return true;
+  }
+  /* ---- grouping ---- */
+  /* every vertex, edge and face joined to the given ones */
+  connected(vids){ const seen=new Set(vids), st=[...vids]; while(st.length){ const v=st.pop(); for(const e of this.A.get(v)||[]){ const E=this.E.get(e), w=E.a===v?E.b:E.a; if(!seen.has(w)){ seen.add(w); st.push(w); } } }
+    const es=[...this.E].filter(([i,e])=>seen.has(e.a)).map(x=>x[0]), fs=[...this.F].filter(([i,f])=>seen.has(f.loops[0][0])).map(x=>x[0]); return {v:seen,e:es,f:fs}; }
+  /* move the given faces (with their edges) and edges into a new Brep; edges still used by faces left behind stay here too */
+  extract(fids,eids){
+    const out=new Brep(), fs=new Set(fids.filter(f=>this.F.has(f))), es=new Set(eids.filter(e=>this.E.has(e)));
+    for(const f of fs) for(const e of this.faceEdges(f)) es.add(e);
+    const vmap=new Map(), V=v=>{ if(!vmap.has(v)){ const id=out.n++; out._addV(id,this.P(v).slice()); vmap.set(v,id); } return vmap.get(v); };
+    for(const e of es){ const E=this.E.get(e); out._addE(out.n++,V(E.a),V(E.b),{cv:E.cv,soft:E.soft,hid:E.hid}); if(E.cv&&this.C[E.cv]) out.C[E.cv]=this.C[E.cv]; }
+    for(const f of fs){ const F=this.F.get(f); out.F.set(out.n++,{loops:F.loops.map(l=>l.map(V)),n:F.n.slice(),c:F.c,m:F.m}); }
+    out.cv=this.cv;
+    for(const f of fs) this.F.delete(f);
+    const used=new Set(); for(const fid of this.F.keys()) for(const e of this.faceEdges(fid)) used.add(e);
+    const vs=new Set(); for(const e of es) if(!used.has(e)){ const E=this.E.get(e); vs.add(E.a); vs.add(E.b); this._delE(e); }
+    for(const v of vs) if(!this.A.get(v)?.size) this._delV(v);
+    this.rev++; out.rev++; return out;
+  }
+  /* move every vertex through fn([x,y,z]) → [x,y,z] */
+  transformAll(fn){ const V=[...this.V]; this.V=new Map(); this.H=new Map(); for(const [id,p] of V){ const q=fn(p); this.V.set(id,q); const k=this._hk(q).join(); let s=this.H.get(k); if(!s) this.H.set(k,s=new Set()); s.add(id); }
+    for(const f of this.F.values()) f.n=vnorm(newell(f.loops[0].map(v=>this.P(v))));
+    for(const c of Object.values(this.C)){ if(c.c){ const o=fn(c.c), e=fn(vadd(c.c,c.n)); c.n=vnorm(vsub(e,o)); c.c=o; } }
+    this.rev++; }
+  /* add another Brep's geometry (already in this one's coordinates); its faces come back where they were, and it joins what it touches */
+  merge(other){
+    const regions=[...other.F.keys()].map(f=>other._region(f)), ids=[], cvMap=new Map();
+    for(const e of other.E.values()){ let cv=e.cv; if(cv){ if(!cvMap.has(cv)){ const n=this.cv++; cvMap.set(cv,n); if(other.C[cv]) this.C[n]=JSON.parse(JSON.stringify(other.C[cv])); } cv=cvMap.get(cv); }
+      ids.push(...this._addEdgeRaw(other.P(e.a),other.P(e.b),{cv,soft:e.soft,hid:e.hid})); }
+    const made=this.heal(ids,regions); this.rev++; return made;
+  }
+  /* ---- moving ---- */
+  _setP(v,p){ const old=this.V.get(v), s=this.H.get(this._hk(old).join()); s&&s.delete(v); this.V.set(v,p); const k=this._hk(p).join(); let t=this.H.get(k); if(!t) this.H.set(k,t=new Set()); t.add(v); }
+  /* move vertices through fn; faces they touch get new normals (settle() tidies up afterwards) */
+  moveVerts(vids,fn){ const vs=new Set(vids); for(const v of vs) if(this.V.has(v)) this._setP(v,fn(this.P(v)));
+    for(const f of this.F.values()) if(f.loops.some(l=>l.some(v=>vs.has(v)))){ const nw=newell(f.loops[0].map(v=>this.P(v))); if(vlen(nw)>1e-15) f.n=vnorm(nw); }
+    for(const c of Object.values(this.C)) if(c.c&&[...this.E.values()].some(e=>e.cv&&this.C[e.cv]===c&&vs.has(e.a))) c.c=fn(c.c);
+    this.rev++; }
+  /* after moving: join vertices that landed on others, fold faces that are no longer flat, drop faces that collapsed */
+  settle(vids){
+    const vs=new Set(vids);
+    for(const v of vs){ if(!this.V.has(v)) continue; const p=this.P(v), [x,y,z]=this._hk(p);
+      let w=null; for(let i=-1;i<=1&&w==null;i++)for(let j=-1;j<=1&&w==null;j++)for(let k=-1;k<=1&&w==null;k++){ const s=this.H.get([x+i,y+j,z+k].join()); if(s) for(const id of s) if(id!==v&&vlen(vsub(this.P(id),p))<BT){ w=id; break; } }
+      if(w!=null) this._weld(v,w); }
+    for(const [fid,f] of [...this.F]){
+      const loops=f.loops.map(l=>l.filter((v,i)=>v!==l[(i+1)%l.length])); f.loops=loops;
+      if(loops[0].length<3||vlen(newell(loops[0].map(v=>this.P(v))))<1e-15){ this.F.delete(fid); continue; }
+      if(!f.loops.some(l=>l.some(v=>vs.has(v)))) continue;
+      const n=vnorm(newell(loops[0].map(v=>this.P(v)))), d=vdot(n,this.P(loops[0][0]));
+      if(loops.every(l=>l.every(v=>Math.abs(vdot(n,this.P(v))-d)<BT*10))){ f.n=n; continue; }
+      // not flat any more: fold it into triangles along new edges
+      const t=this._triIdx(fid); this.F.delete(fid);
+      for(const [a,b,c] of t){ for(const [p,q] of [[a,b],[b,c],[c,a]]) if(this.edgeOf(p,q)==null) this._addE(this.n++,p,q,{}); this.F.set(this.n++,{loops:[[a,b,c]],n:vnorm(newell([a,b,c].map(v=>this.P(v)))),c:f.c,m:f.m}); }
+    }
+    for(const v of [...this.V.keys()]) if(!this.A.get(v).size&&vs.has(v)) this._delV(v);
+    this.rev++;
+  }
+  /* triangles of a face as vertex ids */
+  _triIdx(fid){ const f=this.F.get(fid), n=vnorm(newell(f.loops[0].map(v=>this.P(v)))), [u,w]=basisOf(vlen(n)>0?n:f.n), flat=f.loops.flat();
+    const V2=l=>l.map(v=>{ const p=this.P(v); return new THREE.Vector2(vdot(p,u),vdot(p,w)); });
+    let t=[]; try{ t=THREE.ShapeUtils.triangulateShape(V2(f.loops[0]),f.loops.slice(1).map(V2)); }catch(e){}
+    return t.map(([a,b,c])=>{ let A=flat[a],B=flat[b],C=flat[c]; if(vdot(newell([A,B,C].map(v=>this.P(v))),f.n)<0) [B,C]=[C,B]; return [A,B,C]; }); }
+  /* join vertex v into w */
+  _weld(v,w){
+    for(const e of [...this.A.get(v)]){ const E=this.E.get(e), o=E.a===v?E.b:E.a, opt={cv:E.cv,soft:E.soft,hid:E.hid}; this._delE(e); if(o!==w&&this.edgeOf(o,w)==null) this._addE(this.n++,o,w,opt); }
+    const keys=new Set();
+    for(const [fid,f] of [...this.F]){ f.loops=f.loops.map(l=>l.map(x=>x===v?w:x)); const k=this._loopKey(f.loops[0]); if(keys.has(k)) this.F.delete(fid); else keys.add(k); }
+    this._delV(v);
+  }
+  /* a copy of the given faces and edges (as a new Brep, same coordinates) */
+  copyOf(fids,eids){ const c=this.clone(); const keepF=new Set(fids), keepE=new Set(eids); for(const f of fids) for(const e of this.faceEdges(f)) keepE.add(e);
+    for(const f of [...c.F.keys()]) if(!keepF.has(f)) c.F.delete(f);
+    for(const e of [...c.E.keys()]) if(!keepE.has(e)) c._delE(e);
+    for(const v of [...c.V.keys()]) if(!c.A.get(v).size) c._delV(v);
+    return c; }
+  /* the vertices of some faces and edges */
+  vertsOf(fids,eids){ const vs=new Set(); for(const f of fids){ const F=this.F.get(f); if(F) F.loops.forEach(l=>l.forEach(v=>vs.add(v))); } for(const e of eids){ const E=this.E.get(e); if(E){ vs.add(E.a); vs.add(E.b); } } return vs; }
+  /* ---- push / pull ---- */
+  /* a region (like _region) for a planned polygon of points */
+  _polyRegion(loops,n,attrs={}){ const [u,w]=basisOf(n); return {n,d:vdot(n,loops[0][0]),u,w,L:loops.map(l=>l.map(p=>[vdot(p,u),vdot(p,w)])),...attrs}; }
+  /* push or pull face fid by distance d along its normal (SketchUp rules):
+     a cap whose neighbours all run along the push direction just moves; otherwise new sides are made.
+     A free face stays behind as the far side; a face on a solid is replaced. Pushing onto a face on the far side cuts through. */
+  pushPull(fid,d,opt={}){
+    const F=this.F.get(fid); if(!F||Math.abs(d)<1e-12) return null; this.rev++;
+    const n=F.n.slice(), off=vsc(n,d), loops=F.loops.map(l=>l.slice());
+    const edges=this.faceEdges(fid), nb=edges.map(e=>this.facesOfEdge(e).filter(f=>f!==fid));
+    const free=nb.every(x=>x.length===0);
+    const capMove=!opt.copy&&!free&&nb.every(x=>x.length===1&&Math.abs(vdot(this.F.get(x[0]).n,n))<1e-6);
+    if(capMove){
+      // move the cap: its neighbours stretch. Refuse to flip through the far side.
+      const vs=new Set(loops.flat()); let thru=null;
+      if(d<0){ for(const [g,G] of this.F){ if(g===fid||Math.abs(vdot(G.n,n)+1)>1e-9) continue; const dist=vdot(n,this.P(loops[0][0]))-vdot(n,this.P(G.loops[0][0])); if(dist>1e-9&&-d>=dist-1e-9){ const ip=vsub(this.innerPoint(fid),vsc(n,dist)); if(this.inFace(g,ip)&&loops[0].every(v=>this.inFace(g,vsub(this.P(v),vsc(n,dist))))){ thru={g,dist}; off[0]=-n[0]*dist; off[1]=-n[1]*dist; off[2]=-n[2]*dist; break; } } } }
+      const moved=[...vs].map(v=>[v,vadd(this.P(v),off)]);
+      for(const [v,p] of moved){ const s=this.H.get(this._hk(this.P(v)).join()); s&&s.delete(v); this.V.set(v,p); const k=this._hk(p).join(); let t=this.H.get(k); if(!t) this.H.set(k,t=new Set()); t.add(v); }
+      for(const c of Object.values(this.C)) if(c.c&&loops[0].some(v=>{ const E=[...this.A.get(v)].map(e=>this.E.get(e)).find(e=>e.cv); return E&&this.C[E.cv]===c; })) c.c=vadd(c.c,off);
+      if(thru){ // the floor lands on the far face: both open up into a hole
+        this.F.delete(fid); const G=this.F.get(thru.g);
+        for(const l of loops){ let h=l.slice(); if(vdot(newell(h.map(v=>this.P(v))),G.n)>0) h.reverse(); G.loops.push(h); }
+        return {through:true}; }
+      return {moved:true,fid};
+    }
+    const P0=loops.map(l=>l.map(v=>this.P(v))), P1=P0.map(l=>l.map(p=>vadd(p,off)));
+    // a far face exactly where the cap lands (pushing through)
+    let back=null; if(d<0){ const ip=vadd(this.innerPoint(fid),off); for(const [g,G] of this.F){ if(g!==fid&&Math.abs(vdot(G.n,n)+1)<1e-9&&Math.abs(vdot(G.n,ip)-vdot(G.n,this.P(G.loops[0][0])))<BT*10&&this.inFace(g,ip)){ back=g; break; } } }
+    const attrs={c:F.c,m:F.m}, regions=[];
+    const capN=free&&d<0?vsc(n,-1):n;
+    regions.push(this._polyRegion(capN===n?P1:P1.map(l=>l.slice().reverse()),capN,attrs));
+    const sideEdges=[], ids=[], softSide=new Set();
+    for(let li=0;li<loops.length;li++){ const l=loops[li];
+      for(let i=0;i<l.length;i++){ const j=(i+1)%l.length, a=P0[li][i],b=P0[li][j],a2=P1[li][i],b2=P1[li][j];
+        regions.push(this._polyRegion([[a,b,b2,a2]],vsc(vnorm(newell([a,b,b2,a2])),free&&d<0?-1:1),attrs));
+        const e=this.E.get(this.edgeOf(l[i],l[j])), ep=this.E.get(this.edgeOf(l[(i+l.length-1)%l.length],l[i]));
+        // side edges between two curve segments are smooth
+        if(e?.cv&&ep?.cv&&e.cv===ep.cv) softSide.add(i+':'+li);
+      } }
+    if(!free) this.F.delete(fid);
+    else if(d>0){ F.loops=F.loops.map(l=>l.slice().reverse()); F.n=vsc(n,-1); }
+    const cvMap=new Map();
+    for(let li=0;li<loops.length;li++){ const l=loops[li];
+      for(let i=0;i<l.length;i++){ const j=(i+1)%l.length, e=this.E.get(this.edgeOf(l[i],l[j]));
+        let cv=0; if(e?.cv){ if(!cvMap.has(e.cv)){ const nc=this.cv++; cvMap.set(e.cv,nc); const c=this.C[e.cv]; if(c) this.C[nc]={...c,c:c.c?vadd(c.c,off):c.c}; } cv=cvMap.get(e.cv); }
+        ids.push(...this._addEdgeRaw(P1[li][i],P1[li][j],{cv}));
+        ids.push(...this._addEdgeRaw(P0[li][i],P1[li][i],{soft:softSide.has(i+':'+li)})); } }
+    const made=this.heal(ids,regions);
+    // sides that line up with a neighbouring face join it
+    const join=[];
+    for(let k=0;k<edges.length;k++){ const e=edges[k]; if(!this.E.has(e)) continue; const fs=this.facesOfEdge(e); if(fs.length===2){ const [f1,f2]=fs.map(f=>this.F.get(f)); if(vdot(f1.n,f2.n)>1-1e-9) join.push(e); } }
+    if(join.length) this.deleteEdges(join);
+    if(back!=null){ const key=this._loopKey(loops[0].map(v=>this.findV(vadd(this.P(v),off)))); for(const [g,G] of [...this.F]) if(this._loopKey(G.loops[0])===key&&Math.abs(vdot(G.n,n)-1)<1e-9) this.F.delete(g);
+      // and the far face's matching piece goes too
+      for(const [g,G] of [...this.F]) if(this._loopKey(G.loops[0])===key) this.F.delete(g); }
+    return {made};
   }
   /* drop vertices with no edges, and faces whose edges are gone */
   tidy(){ for(const [fid,f] of [...this.F]) if(!f.loops.every(l=>this._loopClosed(l))) this.F.delete(fid); for(const v of [...this.V.keys()]) if(!this.A.get(v).size) this._delV(v); }

@@ -5050,7 +5050,7 @@ function geoEdgeHits(maxPx,ex){
       const u=B.clone().sub(A), len=u.length(); u.divideScalar(len||1); let tt=rayLineParam(A,u); tt=tt==null?t*len:Math.max(0,Math.min(len,tt));
       const p=A.clone().addScaledVector(u,tt);
       if(fh){ const dp=p.distanceTo(org); if(fh.distance<dp-Math.max(1e-6,dp*2e-3)) continue; }
-      out.push({o,k:'e',id,p,d}); } }
+      out.push({o,k:'e',id,p,d,u}); } }
   return out.sort((a,b)=>a.d-b.d);
 }
 /* the loose face or edge under the cursor (edges win when close) */
@@ -5260,7 +5260,7 @@ function snapVert(ex){
   const r=vp.getBoundingClientRect(); let best=null,bd=14;
   for(const v of verts){ if(ex&&ex.has(v.id)||snapSkip&&snapSkip(v))continue; const s=toScreen(v.p,r); if(s.z>1)continue; const d=Math.hypot(s.x-mx,s.y-my)+(v.k==='Endpoint'?-2:0); if(d<bd){bd=d;best=v;} }
   if(opts.showGuides) for(const g of guides) if(g.t==='pt'){ const p=V3(...g.p), s=toScreen(p,r); if(s.z>1) continue; const d=Math.hypot(s.x-mx,s.y-my)-1; if(d<bd){bd=d;best={p,k:'Guide point',id:-1};} }
-  if(!best){ const e=geoEdgeHits(9,ex)[0]; if(e) best={p:e.p,k:'On edge',id:e.o.id}; }
+  if(!best){ const e=geoEdgeHits(9,ex)[0]; if(e) best={p:e.p,k:'On edge',id:e.o.id,dir:e.u.clone()}; }
   return best||guideSnap();
 }
 const gs=v=>gsnap.checked?Math.round(v/UNITS[unit].step)*UNITS[unit].step:v;
@@ -5357,7 +5357,7 @@ $('#tools').innerHTML=TOOLS.map(([id,l,k])=>`<button class="tb" data-t="${id}" a
  +'<span class="sep"></span>'+ACTS.map(([id,l,k])=>`<button class="tb" data-a="${id}" title="${l} (${k})"><svg viewBox="0 0 24 24">${I[id]}</svg>${l}</button>`).join('');
 const HINTS={
  select:'Click a face or edge to pick it · Double-click adds what touches it, triple-click picks everything connected · Click a group to select it, double-click to edit inside · Shift-click adds · Drag to orbit',
- line:'Click points on the ground or any face · Each click adds an edge · Closing a loop makes a face · Lines across a face split it · Enter, Esc or double-click stops',
+ line:'Click points on the ground or any face · Hover the end of another line, then move away: a dotted line shows when you line up with it, for square corners · Closing a loop makes a face · Enter, Esc or double-click stops',
  arc:'Click the start, then the end, then move to bend it and click · Type a bulge + Enter · Mix with Line (L) in one shape; click the first point to close a face',
  rect:'Click two corners on the ground or any face, or drag · Type 3, 2 + Enter for an exact size',
  circle:'Click the center on the ground or any face, then the edge · Type a radius + Enter, or 3/16d for a diameter · Type 6s + Enter for 6 sides',
@@ -5557,32 +5557,66 @@ function redoShape(vals,seg){ if(lastOp.u!==undoStack.length) return toast('Draw
 
 /* line → face or open path */
 const lineCol=v=>{const k=axisOf(v);return k?AXC[k]:0x6b2fb3;};
+/* inference while drawing: points you hover are remembered, and the cursor lines up with them,
+   with the axes from the last point, and at right angles to the last edge (or the edge you started on) */
+let track=[];
+function addTrack(p){ if(track.some(q=>q.distanceTo(p)<1e-9)) return; track.unshift(p.clone()); if(track.length>4) track.length=4; }
+function lineGuides(D,p,last){
+  const r=vp.getBoundingClientRect(), sp=toScreen(p,r), cand=[];
+  const on=v=>Math.abs(v.dot(D.n))<1e-6, par=(a,b)=>Math.abs(a.dot(b))>1-1e-6;
+  const axes=[D.u,D.w,...Object.values(AX).filter(a=>on(a)&&!par(a,D.u)&&!par(a,D.w))];
+  if(last){ for(const a of axes) cand.push({o:last,d:a,k:'axis'});
+    let ref=null; if(T.pts.length>=2) ref=last.clone().sub(T.pts.at(-2)); else if(T.startDir) ref=T.startDir.clone();
+    if(ref&&ref.lengthSq()>1e-18){ ref.addScaledVector(D.n,-ref.dot(D.n)).normalize(); const perp=D.n.clone().cross(ref).normalize();
+      if(!axes.some(a=>par(a,perp))) cand.push({o:last,d:perp,k:'perp'}); if(!axes.some(a=>par(a,ref))&&T.pts.length>=2) cand.push({o:last,d:ref,k:'par'}); } }
+  for(const q0 of track){ const q=q0.clone().addScaledVector(D.n,-q0.clone().sub(D.o).dot(D.n)); if(last&&q.distanceTo(last)<1e-9) continue; for(const a of axes) cand.push({o:q,d:a,k:'track',q:q0}); }
+  for(const c of cand){ c.pr=c.o.clone().addScaledVector(c.d,p.clone().sub(c.o).dot(c.d)); const s2=toScreen(c.pr,r); c.px=Math.hypot(s2.x-sp.x,s2.y-sp.y); }
+  const near=cand.filter(c=>c.px<10).sort((a,b)=>a.px-b.px); if(!near.length) return null;
+  const c1=near[0], c2=near.find(c=>c!==c1&&!par(c.d,c1.d)&&c.o.distanceTo(c1.o)>1e-9);
+  let out=c1.pr;
+  if(c2){ // where the two lines cross, in the drawing plane
+    const [ax,ay]=toPl(D,c1.o),[bx,by]=toPl(D,c2.o), d1=[c1.d.dot(D.u),c1.d.dot(D.w)], d2=[c2.d.dot(D.u),c2.d.dot(D.w)], den=d1[0]*d2[1]-d1[1]*d2[0];
+    if(Math.abs(den)>1e-9){ const t=((bx-ax)*d2[1]-(by-ay)*d2[0])/den; out=c1.o.clone().addScaledVector(c1.d,t); } }
+  const used=[c1,c2].filter(Boolean);
+  return {p:out,inf:used.find(c=>c.k!=='track')?.d||c1.d,used};
+}
 function linePoint(D){
-  const r=pointOnPlane(D); if(!r) return null; const p=r.p; let inf=null;
+  const r=pointOnPlane(D); if(!r) return null; const p=r.p; let inf=null, guides=null;
+  if(r.snap&&/Endpoint|Midpoint|Center|Guide/.test(r.snap.k)) addTrack(r.snap.p);
+  const last=T.pts?T.pts.at(-1):null;
   if(T.pts){
-    const first=T.pts[0], last=T.pts.at(-1);
+    const first=T.pts[0];
     if(T.pts.length>=3||(tool==='arc'&&T.pts.length>=2)){ const s=toScreen(first); if(Math.hypot(s.x-mx,s.y-my)<18) return {p:first.clone(),snap:{p:first,k:'Endpoint'},close:true}; }
     const lk=axisLock&&Math.abs(AX[axisLock].dot(D.n))<0.01?AX[axisLock]:null;
-    if(lk){ p.copy(last).addScaledVector(lk,p.clone().sub(last).dot(lk)); inf=lk; }
-    else if(!r.snap){ const [da,db]=toPl(D,p).map((v,i)=>v-toPl(D,last)[i]);
-      if(Math.abs(db)<Math.abs(da)*0.07){ p.copy(last).addScaledVector(D.u,da); inf=D.u; }
-      else if(Math.abs(da)<Math.abs(db)*0.07){ p.copy(last).addScaledVector(D.w,db); inf=D.w; } }
+    if(lk){ p.copy(last).addScaledVector(lk,p.clone().sub(last).dot(lk)); inf=lk;
+      // locked to an axis, still stop level with a remembered point
+      for(const q of track){ const pr=last.clone().addScaledVector(lk,q.clone().sub(last).dot(lk)), a=toScreen(pr), b=toScreen(p); if(Math.hypot(a.x-b.x,a.y-b.y)<10){ p.copy(pr); guides=[{k:'track',q,o:q,d:lk}]; break; } }
+      return {p,snap:null,inf,guides};
+    }
   }
-  return {p,snap:r.snap,inf};
+  if(!r.snap){ const g=lineGuides(D,p,last); if(g){ p.copy(g.p); inf=g.inf; guides=g.used; } }
+  return {p,snap:r.snap,inf,guides};
 }
+function guideTip(r){
+  if(!r.guides) return null; const ks=r.guides.map(g=>g.k), ax=r.guides.find(g=>g.k==='axis'), k=ax&&axisOf(ax.d);
+  const parts=[]; if(ks.includes('perp')) parts.push('Perpendicular'); if(ks.includes('par')) parts.push('Parallel'); if(k) parts.push(`On ${AXN[k]} axis`); if(ks.includes('track')) parts.push('From point');
+  return parts.join(' · ');
+}
+function drawGuides(D,r){ if(!r.guides) return; for(const g of r.guides) if(g.k==='track'){ const k=axisOf(g.d); pLine([lift(D,g.q),lift(D,r.p)],k?AXC[k]:0x6b2fb3,true); } }
 function lineClick(){
   const D=T.pts?T.D:drawPlane(), r=linePoint(D); if(!r) return;
-  if(!T.pts){ T={phase:1,pts:[r.p],D}; updLine(); return; }
+  if(!T.pts){ T={phase:1,pts:[r.p],D,startDir:r.snap?.dir?.clone()||null}; addTrack(r.p); updLine(); return; }
   if(r.close) return closePoly();
   addLinePoint(r.p);
 }
 function addLinePoint(p){ const last=T.pts.at(-1); if(p.distanceTo(last)<MIN) return; const keep=T, nf=geoTarget().b.F.size;
-  const {o}=geoEdit((b,L)=>b.addEdge(L(last),L(p)),T.D); T=keep; T.pts.push(p.clone());
+  const {o}=geoEdit((b,L)=>b.addEdge(L(last),L(p)),T.D); T=keep; T.pts.push(p.clone()); addTrack(p);
   if(o.b.F.size>nf){ T={phase:0}; clearPreview(); showSnap(null); showTip(null); return hint('Face made. Press P to pull it into a solid.'); }
   updLine(); }
 function updLine(){
   const D=T.pts?T.D:drawPlane(), r=linePoint(D); showSnap(r&&r.snap);
-  if(!T.pts||!r) return;
+  if(!T.pts){ clearPreview(); if(r){ drawGuides(D,r); showTip(r.snap?r.snap.k:guideTip(r)); } return; }
+  if(!r) return;
   const last=T.pts.at(-1); T.dir=r.p.clone().sub(last); clearPreview();
   const pts=T.pts.map(p=>lift(D,p)), cur=lift(D,r.p);
   if(pts.length>1) pLine(pts);
@@ -5590,7 +5624,8 @@ function updLine(){
   if(pts.length>=2) pFace([...pts,cur],D);
   setV(fmt(T.dir.length()));
   const k=r.inf&&axisOf(r.inf);
-  showTip(r.close?'Close face':r.snap?r.snap.k:k?`On ${AXN[k]} axis`:r.inf?'Along the face':null);
+  drawGuides(D,r);
+  showTip(r.close?'Close face':r.snap?r.snap.k:guideTip(r)||(k?`On ${AXN[k]} axis`:r.inf?'Along the face':null));
 }
 function planeLocal(pts,D){ const c=pts.reduce((a,p)=>a.add(p),V3()).divideScalar(pts.length); return {c,loc:pts.map(p=>{const v=p.clone().sub(c);return[r5(v.dot(D.u)),r5(v.dot(D.w))];})}; }
 function closePoly(){ const first=T.pts[0]; addLinePoint(first); if(T.pts){ T={phase:0}; clearPreview(); showSnap(null); showTip(null); } }

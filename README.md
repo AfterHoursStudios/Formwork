@@ -48,6 +48,7 @@ Connect this repository in Cloudflare Pages with **no build command** and **buil
 
 Everything you draw is loose edges and faces until you group it:
 
+- While drawing lines, ends you hover are remembered: a dotted guide shows when the cursor lines up with one along an axis, and the line snaps perpendicular or parallel to the last edge, so square corners are easy.
 - Lines that close a flat loop make a face; a line across a face splits it; a loop inside a face makes a hole.
 - Click picks one face or edge (a whole circle or arc at once), double-click adds what touches it, triple-click picks everything connected. Delete removes just that: deleting an edge takes its faces with it, deleting a face keeps its edges. The Eraser removes edges.
 - Push/Pull works on any loose face: a cap whose sides run straight just moves, otherwise new sides are made; pushing onto the far side cuts a hole through. Curved sides shade smoothly.

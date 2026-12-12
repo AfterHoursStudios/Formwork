@@ -4444,7 +4444,7 @@ class Brep{
   }
   constructor(){ this.V=new Map(); this.E=new Map(); this.F=new Map(); this.K=new Map(); this.A=new Map(); this.H=new Map(); this.C={}; this.n=1; this.cv=1; this.rev=0; this.uid=Brep.U=(Brep.U||0)+1; }
   /* ---- storage ---- */
-  toJSON(){ return {v:[...this.V].map(([i,p])=>[i,...p]), e:[...this.E].map(([i,e])=>[i,e.a,e.b,e.cv||0,e.soft?1:0,e.hid?1:0]), f:[...this.F].map(([i,f])=>({i,l:f.loops,n:f.n,c:f.c,m:f.m})), c:this.C, n:this.n, cv:this.cv}; }
+  toJSON(){ const r7=x=>Math.round(x*1e7)/1e7, r9=x=>Math.round(x*1e9)/1e9; return {v:[...this.V].map(([i,p])=>[i,r7(p[0]),r7(p[1]),r7(p[2])]), e:[...this.E].map(([i,e])=>[i,e.a,e.b,e.cv||0,e.soft?1:0,e.hid?1:0]), f:[...this.F].map(([i,f])=>({i,l:f.loops,n:f.n.map(r9),c:f.c,m:f.m})), c:this.C, n:this.n, cv:this.cv}; }
   static from(d){ const b=new Brep(); if(!d) return b; for(const [i,x,y,z] of d.v) b._addV(i,[x,y,z]); for(const [i,a,bb,cv,s,h] of d.e) b._addE(i,a,bb,{cv:cv||0,soft:!!s,hid:!!h}); for(const f of d.f) b.F.set(f.i,{loops:f.l,n:f.n,c:f.c,m:f.m}); b.C=d.c&&typeof d.c==='object'?d.c:{}; b.n=d.n; b.cv=d.cv||1; return b; }
   clone(){ return Brep.from(JSON.parse(JSON.stringify(this.toJSON()))); }
   _hk(p){ const s=1e-4; return [Math.floor(p[0]/s),Math.floor(p[1]/s),Math.floor(p[2]/s)]; }
@@ -4707,6 +4707,21 @@ class Brep{
     return c; }
   /* the vertices of some faces and edges */
   vertsOf(fids,eids){ const vs=new Set(); for(const f of fids){ const F=this.F.get(f); if(F) F.loops.forEach(l=>l.forEach(v=>vs.add(v))); } for(const e of eids){ const E=this.E.get(e); if(E){ vs.add(E.a); vs.add(E.b); } } return vs; }
+  /* ---- intersecting ---- */
+  /* stretches of the line p0 + t·dir that lie inside a frozen face region */
+  static _lineIn(R,p0,dir){ const q0=[vdot(p0,R.u),vdot(p0,R.w)], dd=[vdot(dir,R.u),vdot(dir,R.w)], L2=dd[0]*dd[0]+dd[1]*dd[1]; if(L2<1e-18) return []; const nn=[-dd[1],dd[0]], ts=[];
+    R.L.forEach((l,li)=>{ if(R.holeOK&&R.holeOK[li]===false) return; for(let i=0;i<l.length;i++){ const a=l[i],b=l[(i+1)%l.length], sa=(a[0]-q0[0])*nn[0]+(a[1]-q0[1])*nn[1], sb=(b[0]-q0[0])*nn[0]+(b[1]-q0[1])*nn[1]; if((sa>0)===(sb>0)) continue;
+      const k=sa/(sa-sb), x=a[0]+(b[0]-a[0])*k, y=a[1]+(b[1]-a[1])*k; ts.push(((x-q0[0])*dd[0]+(y-q0[1])*dd[1])/L2); } });
+    ts.sort((x,y)=>x-y); const out=[]; for(let i=0;i+1<ts.length;i+=2) out.push([ts[i],ts[i+1]]); return out; }
+  /* add edges where the given faces cut through other faces (here, or frozen regions from elsewhere) */
+  intersectFaces(fids,extra=[],onlyExtra=false){
+    const mine=fids.filter(f=>this.F.has(f)).map(f=>this._region(f)), others=onlyExtra?extra:[...[...this.F.keys()].map(f=>this._region(f)),...extra], segs=[];
+    for(const A of mine) for(const B of others){ if(!B.ext&&B.fid===A.fid) continue; const dir=vcross(A.n,B.n), l2=vdot(dir,dir); if(l2<1e-12) continue;
+      const p0=vsc(vadd(vsc(vcross(B.n,dir),A.d),vsc(vcross(dir,A.n),B.d)),1/l2), ia=Brep._lineIn(A,p0,dir), ib=Brep._lineIn(B,p0,dir);
+      for(const [a0,a1] of ia) for(const [b0,b1] of ib){ const t0=Math.max(a0,b0), t1=Math.min(a1,b1); if((t1-t0)*Math.sqrt(l2)>BT) segs.push([vadd(p0,vsc(dir,t0)),vadd(p0,vsc(dir,t1))]); } }
+    const ids=[]; for(const [p,q] of segs) ids.push(...this._addEdgeRaw(p,q,{}));
+    this.heal(ids); this.rev++; return segs.length;
+  }
   /* ---- push / pull ---- */
   /* a region (like _region) for a planned polygon of points */
   _polyRegion(loops,n,attrs={}){ const [u,w]=basisOf(n); return {n,d:vdot(n,loops[0][0]),u,w,L:loops.map(l=>l.map(p=>[vdot(p,u),vdot(p,w)])),...attrs}; }
@@ -5064,7 +5079,13 @@ function geoPanel(){
   for(const e of es){ const E=b.E.get(e); len+=V3(...b.P(E.a)).distanceTo(V3(...b.P(E.b))); }
   const pl=(n,w)=>n+' '+w+(n===1?'':'s'), title=fs.length&&es.length?pl(fs.length,'face')+', '+pl(es.length,'edge'):fs.length?(fs.length===1?'Face':pl(fs.length,'face')):(es.length===1?'Edge':pl(es.length,'edge'));
   const info=[fs.length?`Area <b>${fmtA(area)}</b>`:'',es.length?`Length <b>${fmt(len)}</b>`:''].filter(Boolean).join(' · ');
-  return `<h2>${title}</h2><p class="muted" style="color:var(--ink)">${info}</p><p class="muted">Click picks one face or edge · double-click adds what touches it · triple-click picks everything connected · Shift-click adds or removes.</p><div class="acts">${fs.length?'<button class="btn" data-a="push">Push/Pull</button>':''}<button class="btn pri" data-a="group">Make group</button><button class="btn danger" data-a="del">Delete</button></div>`;
+  return `<h2>${title}</h2><p class="muted" style="color:var(--ink)">${info}</p><p class="muted">Click picks one face or edge · double-click adds what touches it · triple-click picks everything connected · Shift-click adds or removes.</p><div class="acts">${fs.length?'<button class="btn" data-a="push">Push/Pull</button>':''}<button class="btn pri" data-a="group">Make group</button><button class="btn danger" data-a="del">Delete</button></div>${es.length?'<div class="acts"><button class="btn" data-a="soften" title="Smooth: hide the line and shade the faces as one curve">Soften</button><button class="btn" data-a="hideedges" title="Hide the line, keep the faces flat">Hide edges</button></div>':''}${fs.length?'<div class="acts"><button class="btn" data-a="intersect-geo" title="Add edges where these faces cut through other faces">Intersect faces</button></div>':''}`;
+}
+function geoEdgeFlag(k){ const o=objById(esel.o); if(!o) return; snapshot(); for(const e of esel.e){ const E=o.b.E.get(e); if(E){ E[k]=true; } } o.b.rev++; const n=esel.e.size; esel.e.clear(); if(!eselN()) clearEsel(); rebuild(); toast((k==='soft'?'Softened ':'Hid ')+n+' edge'+(n===1?'':'s')+'. Shift+H shows hidden edges again.'); }
+/* add edges where faces cut through each other; faces of other visible geometry count too */
+function geoIntersect(o,fids,onlyOthers){
+  const extra=[]; for(const x of objs){ if(!isGeo(x)||x===o||hidden(x)) continue; const tb=x.b.clone(); tb.transformAll(p=>loc(o,wld(x,p))); for(const f of tb.F.keys()) extra.push({...tb._region(f),ext:true}); }
+  snapshot(); const n=o.b.intersectFaces(fids,extra,!!onlyOthers); clearEsel(); rebuild(); toast(n?'Added edges where the faces cross':'Those faces don’t cross any others');
 }
 /* the loose selection (or the face/edge under the cursor) as something to move or turn */
 function geoGrab(g){
@@ -5146,8 +5167,12 @@ function geoCylinder(o,fid){
 }
 function geoThread(o,fid){
   const cy=geoCylinder(o,fid); if(!cy) return toast('Threads go on a cylinder that stands on its own (two round ends). Group or separate it first.');
-  const q=new THREE.Quaternion().setFromUnitVectors(YL,cy.ax), c={type:'cyl',x:cy.A.x,y:cy.A.y,z:cy.A.z,r:cy.r,h:cy.h,seg:Math.max(cy.seg,32),q:q.toArray()};
-  applyThread(c); snapshot(); busy(()=>{ geoReplace(o,cy.comp,geoArr(worldGeom(c)),true,80); clearEsel(); rebuild(); toast(threadMsg(1)); });
+  const b=o.b, cs={}; for(const f of cy.comp.f){ const F=b.F.get(f); const k=F.m?'m:'+F.m:F.c||''; cs[k]=(cs[k]||0)+1; } const top=Object.entries(cs).sort((a,c)=>c[1]-a[1])[0]?.[0]||'';
+  const q=new THREE.Quaternion().setFromUnitVectors(YL,cy.ax), c={type:'cyl',x:cy.A.x,y:cy.A.y,z:cy.A.z,r:cy.r,h:cy.h,seg:Math.max(cy.seg,32),q:q.toArray().map(r5)};
+  applyThread(c); snapshot(); b.extract(cy.comp.f,cy.comp.e); b.rev++;
+  let gid=o.gid; if(!gid){ gid=nextGid++; groups.push({id:gid,name:'Threaded '+(c.th.std||'rod')}); }
+  Object.assign(c,{id:nextId++,gid,color:top&&!top.startsWith('m:')?top:o.color}); if(top.startsWith('m:')) c.mat=top.slice(2);
+  objs.push(c); clearEsel(); sel=new Set(o.gid?[c.id]:members(gid)); rebuild(); toast(threadMsg(1)+'. It stays editable: double-click the group, then change the pitch or size.');
 }
 /* ordered vertices of a chain of edges; closed when it loops */
 function geoChain(b,eids){
@@ -6257,7 +6282,7 @@ function scaleSel(f){
   rebuild();
 }
 function setHidden(ids,v){ snapshot(); ids.forEach(i=>{const o=objById(i); if(o) o.hidden=v;}); if(v) ids.forEach(i=>sel.delete(i)); rebuild(); }
-function showAll(){ snapshot(); objs.forEach(o=>delete o.hidden); groups.forEach(g=>delete g.hidden); tags.forEach(t=>delete t.hidden); rebuild(); }
+function showAll(){ snapshot(); objs.forEach(o=>{ delete o.hidden; if(isGeo(o)){ for(const e of o.b.E.values()) delete e.hid; o.b.rev++; } }); groups.forEach(g=>delete g.hidden); tags.forEach(t=>delete t.hidden); rebuild(); }
 
 /* dimensions */
 const dimsG=new THREE.Group(); scene.add(dimsG);
@@ -6442,7 +6467,7 @@ addEventListener('keydown',e=>{
   if(k==='Z'&&e.shiftKey) return view();
   if(k==='G'&&e.shiftKey) return ungroup();
   if(k==='H'&&e.shiftKey) return showAll();
-  if(k==='h') return sel.size?setHidden([...sel],true):toast('Select something to hide');
+  if(k==='h'){ if(esel.e.size) return geoEdgeFlag('hid'); return sel.size?setHidden([...sel],true):toast('Select something to hide'); }
   if(k==='g') return makeGroup();
   if(k==='x') return toggleSection();
   const tt={' ':'select',l:'line',a:'arc',r:'rect',c:'circle',p:'push',f:'offset',w:'follow',m:'move',q:'rotate',s:'scale',k:'chamfer',j:'thread',b:'paint',t:'tape',d:'dim',n:'text',e:'erase',o:'orbit'}[k.toLowerCase()];
@@ -6522,8 +6547,8 @@ function renderPanel(){
   const wholeGroup=gids.length===1&&!openGroup&&members(gids[0]).length===list.length&&list.every(o=>o.gid===gids[0])?grpById(gids[0]):null;
   const xf=`<h3>Turn & tilt 90°</h3><div class="acts"><button class="btn" data-a="r90">Turn (blue)</button><button class="btn" data-a="tx90">Tilt red</button><button class="btn" data-a="tz90">Tilt green</button></div><div class="acts"><button class="btn" data-a="dup">Duplicate</button><button class="btn" data-a="flipx">Flip red</button><button class="btn" data-a="flipz">Flip green</button></div>${inp('scl','Scale %','100')}`;
   if(wholeGroup){
-    const nc=copiesOf(wholeGroup);
-    h+=`<h2>${wholeGroup.cid?'Component':'Group'}</h2><div class="row"><label for="gname">Name</label><input id="gname" value="${esc(wholeGroup.name)}"></div><!--TAG--><p class="muted">${list.length} objects${wholeGroup.cid?` · ${nc} linked cop${nc===1?'y':'ies'} · edit inside any copy to change them all`:''}</p>${sw('', 'obj')}${list.filter(isSolid).length>1?`<h3>Combine</h3><div class="acts"><button class="btn" data-a="union">Union</button><button class="btn" data-a="subtract">Subtract</button><button class="btn" data-a="intersect">Intersect</button></div>`:''}<div class="acts"><button class="btn" data-a="open">Edit inside</button>${wholeGroup.cid?'<button class="btn" data-a="unique">Make unique</button><button class="btn" data-a="ungroup">Explode</button>':'<button class="btn" data-a="comp">Make component</button><button class="btn" data-a="ungroup">Explode</button>'}<button class="btn" data-a="hide">Hide</button></div>${xf}<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
+    const nc=copiesOf(wholeGroup), hasGeo=list.some(isGeo);
+    h+=`<h2>${wholeGroup.cid?'Component':'Group'}</h2><div class="row"><label for="gname">Name</label><input id="gname" value="${esc(wholeGroup.name)}"></div><!--TAG--><p class="muted">${list.length} objects${wholeGroup.cid?` · ${nc} linked cop${nc===1?'y':'ies'} · edit inside any copy to change them all`:''}</p>${sw('', 'obj')}${list.filter(isSolid).length>1?`<h3>Combine</h3><div class="acts"><button class="btn" data-a="union">Union</button><button class="btn" data-a="subtract">Subtract</button><button class="btn" data-a="intersect">Intersect</button></div>`:''}<div class="acts"><button class="btn" data-a="open">Edit inside</button>${wholeGroup.cid?'<button class="btn" data-a="unique">Make unique</button><button class="btn" data-a="ungroup">Explode</button>':'<button class="btn" data-a="comp">Make component</button><button class="btn" data-a="ungroup">Explode</button>'}<button class="btn" data-a="hide">Hide</button>${hasGeo?'<button class="btn" data-a="intersect-grp" title="Add edges in the loose geometry where this group cuts through it">Intersect with model</button>':''}</div>${xf}<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
   } else if(list.length===1){
     const o=list[0], F=[];
     if(o.type==='box') F.push(['w','Width'],['d','Depth']);
@@ -6604,6 +6629,9 @@ function act(a){
     case 'gshow': opts.showGuides=!opts.showGuides; renderGuides(); return renderPanel();
     case 'gclear': snapshot(); guides=[]; renderGuides(); persist(); renderPanel(); return toast('Guides deleted');
     case 'delnote': return selNote&&delNote(selNote);
+    case 'soften': return geoEdgeFlag('soft'); case 'hideedges': return geoEdgeFlag('hid');
+    case 'intersect-geo': { const o=objById(esel.o); return o&&geoIntersect(o,[...esel.f]); }
+    case 'intersect-grp': { const gm=[...sel].map(objById).filter(isGeo); const L=objs.find(x=>isGeo(x)&&!x.gid); if(!gm.length) return; if(!L) return toast('There’s no loose geometry for it to cut'); const extra=[]; for(const x of gm){ const tb=x.b.clone(); tb.transformAll(p=>loc(L,wld(x,p))); for(const f of tb.F.keys()) extra.push({...tb._region(f),ext:true}); } snapshot(); const n=L.b.intersectFaces([...L.b.F.keys()],extra,true); rebuild(); return toast(n?'Added edges in the loose geometry where the group cuts it':'The group doesn’t cut through any loose faces'); }
     case 'group': return makeGroup(); case 'comp': return makeComponent(); case 'unique': return makeUnique(); case 'ungroup': return ungroup(); case 'showall': return showAll();
     case 'hide': return ids.length?setHidden(ids,true):toast('Select something to hide');
     case 'open': { const o=objById(ids[0]); openGroup=o.gid; sel=new Set([o.id]); rebuild(false); return hint(editHint(o.gid)); }
@@ -6750,7 +6778,16 @@ function loadModel(d){ const s=sanitize(d); images={}; for(const [k,v] of Object
   objs=s.objs.filter(o=>o.type!=='img'||images[o.src]); groups=s.groups; tags=s.tags; dims=s.dims; scenes=s.scenes; activeScene=null; guides=s.guides; notes=s.notes; selDim=null; selNote=null; nextId=objs.reduce((m,o)=>Math.max(m,o.id),0)+1; nextGid=groups.reduce((m,g)=>Math.max(m,g.id),0)+1; if(UNITS[d.unit]) unit=d.unit; $('#units').value=unit; sel.clear(); openGroup=null; }
 let restored=false;
 try{ const d=JSON.parse(localStorage.getItem(KEY)); if(d&&Array.isArray(d.objs)){ loadModel(d); restored=true; } }catch{}
-if(!restored) loadModel(sample());
+if(!restored){ loadModel(sample()); sampleToGeo(); }
+/* the sample's shapes become groups of edges and faces, like a SketchUp model (the threaded cap stays editable as a threaded cylinder) */
+function sampleToGeo(){
+  for(const o of objs.slice()){ if(o.th||o.type==='img'||o.type==='path') continue;
+    let g=worldGeom(o); if(g.index) g=g.toNonIndexed(); const nb=Brep.fromTriangles(Array.from(g.attributes.position.array));
+    let gid=o.gid; if(!gid){ gid=nextGid++; groups.push({id:gid,name:o.name||'Group'}); }
+    const no={id:nextId++,type:'geo',x:0,y:0,z:0,h:0,q:[0,0,0,1],color:o.color,b:nb,gid}; if(o.mat) no.mat=o.mat; if(o.tag) no.tag=o.tag; if(o.name) no.name=o.name;
+    objs[objs.indexOf(o)]=no; }
+  persist();
+}
 
 const dlg=$('#dlg'), io=$('#io');
 function exportGroup(){ const g=new THREE.Group(); for(const o of objs){ if(o.type==='path'||o.type==='img'||hidden(o)) continue;
@@ -6787,7 +6824,10 @@ function import3D(file){
       const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.BufferAttribute(all,3));
       g.scale(u,u,u); if(zup) g.rotateX(-PI/2); g.computeBoundingBox(); const b=g.boundingBox; g.translate(-(b.min.x+b.max.x)/2,-b.min.y,-(b.min.z+b.max.z)/2);
       const m=meshFrom(g); if(!m) return toast('No surfaces found in that file');
-      snapshot(); Object.assign(m,{id:nextId++,color:'#c8ccd2',name:file.name.replace(/\.[^.]+$/,'').slice(0,40)}); objs.push(m); sel=new Set([m.id]); rebuild(); view(V3(...VIEWS.iso)); dlg.close();
+      const nm=file.name.replace(/\.[^.]+$/,'').slice(0,40); snapshot();
+      if(total/9<=60000){ const nb=Brep.fromTriangles(m.tri.map((v,i)=>v+[m.x,m.y,m.z][i%3])); const gid=nextGid++; groups.push({id:gid,name:nm||'Import'}); const no={id:nextId++,type:'geo',x:0,y:0,z:0,h:0,q:[0,0,0,1],color:'#c8ccd2',b:nb,gid}; objs.push(no); sel=new Set([no.id]); }
+      else { Object.assign(m,{id:nextId++,color:'#c8ccd2',name:nm}); objs.push(m); sel=new Set([m.id]); }
+      rebuild(); view(V3(...VIEWS.iso)); dlg.close();
       toast(`Imported ${(total/9).toLocaleString()} triangles, ${fmt(m.h)} tall`+(total/9>20000?'. Detailed models can be slow to cut and join.':''));
     });
   };

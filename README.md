@@ -55,5 +55,8 @@ Everything you draw is loose edges and faces until you group it:
 - Make Group (G) wraps the selection into a group; Explode (Shift+G) puts a group's geometry back. Explode also turns older solid objects (and imported meshes) into editable edges and faces.
 - Offset, Scale, Follow Me, Chamfer/Round and Thread all work on loose geometry: Follow Me sweeps a face along picked edges (or along a face's border, or the line you click), Chamfer and Round cut one edge or a whole rim of a closed solid, and Thread replaces a loose cylinder with a threaded one.
 - Union, Subtract and Intersect take groups; the result comes back as an editable group. 3D export keeps each face's paint.
+- Thread turns a loose cylinder into a light, editable threaded cylinder inside a group (double-click the group to change the size or pitch).
+- Edges can be softened (smooth shading, no line) or hidden; Shift+H shows hidden edges again. Intersect faces adds edges where picked faces cut through other faces, and Intersect with model does the same for a group against the loose geometry.
+- The sample model and imported STL/OBJ files come in as groups of edges and faces.
 
 `src/brep.js` is the engine; `python3 build-brep.py` copies it into `index.html`, and `node tests/brep.test.mjs` runs its tests (needs `three` in `node_modules`).

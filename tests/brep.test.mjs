@@ -119,3 +119,9 @@ ok(tb.F.size===10&&[...tb.F.values()].filter(f=>f.loops.length===2).length===2,'
 // then edit: push/pull works on the result
 const topF=[...tb.F].find(([i,f])=>f.n[2]>0.9)[0]; tb.pushPull(topF,1); ok(Math.abs(Math.abs(vol(tb))-24)<1e-6,'push/pull on a converted face ('+vol(tb)+')');
 console.log(fails?fails+' FAILED':'ALL PASS');
+// ---- intersect ----
+b=new Brep(); rect(b,0,0,2,2); F0=[...b.F.keys()][0]; b.pushPull(F0,(b.F.get(F0).n[1]>0?1:-1)*2);
+b.addLoop([[1,-1,-1],[1,3,-1],[1,3,3],[1,-1,3]]); const pl=[...b.F].find(([i,f])=>Math.abs(f.n[0])>0.9&&b.P(f.loops[0][0])[0]===1&&f.loops[0].some(v=>b.P(v)[1]===3))[0];
+const n0=b.F.size; b.intersectFaces([pl]); ok(b.F.size>n0+2,'intersecting a plane through a box splits its faces ('+n0+' → '+b.F.size+')');
+const j2=JSON.stringify(b.toJSON()); const b3=Brep.from(JSON.parse(j2)); ok(b3.F.size===b.F.size,'rounded save loads back');
+console.log(fails?fails+' FAILED':'ALL PASS');

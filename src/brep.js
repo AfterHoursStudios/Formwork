@@ -70,7 +70,7 @@ class Brep{
   }
   constructor(){ this.V=new Map(); this.E=new Map(); this.F=new Map(); this.K=new Map(); this.A=new Map(); this.H=new Map(); this.C={}; this.n=1; this.cv=1; this.rev=0; this.uid=Brep.U=(Brep.U||0)+1; }
   /* ---- storage ---- */
-  toJSON(){ return {v:[...this.V].map(([i,p])=>[i,...p]), e:[...this.E].map(([i,e])=>[i,e.a,e.b,e.cv||0,e.soft?1:0,e.hid?1:0]), f:[...this.F].map(([i,f])=>({i,l:f.loops,n:f.n,c:f.c,m:f.m})), c:this.C, n:this.n, cv:this.cv}; }
+  toJSON(){ const r7=x=>Math.round(x*1e7)/1e7, r9=x=>Math.round(x*1e9)/1e9; return {v:[...this.V].map(([i,p])=>[i,r7(p[0]),r7(p[1]),r7(p[2])]), e:[...this.E].map(([i,e])=>[i,e.a,e.b,e.cv||0,e.soft?1:0,e.hid?1:0]), f:[...this.F].map(([i,f])=>({i,l:f.loops,n:f.n.map(r9),c:f.c,m:f.m})), c:this.C, n:this.n, cv:this.cv}; }
   static from(d){ const b=new Brep(); if(!d) return b; for(const [i,x,y,z] of d.v) b._addV(i,[x,y,z]); for(const [i,a,bb,cv,s,h] of d.e) b._addE(i,a,bb,{cv:cv||0,soft:!!s,hid:!!h}); for(const f of d.f) b.F.set(f.i,{loops:f.l,n:f.n,c:f.c,m:f.m}); b.C=d.c&&typeof d.c==='object'?d.c:{}; b.n=d.n; b.cv=d.cv||1; return b; }
   clone(){ return Brep.from(JSON.parse(JSON.stringify(this.toJSON()))); }
   _hk(p){ const s=1e-4; return [Math.floor(p[0]/s),Math.floor(p[1]/s),Math.floor(p[2]/s)]; }
@@ -333,6 +333,21 @@ class Brep{
     return c; }
   /* the vertices of some faces and edges */
   vertsOf(fids,eids){ const vs=new Set(); for(const f of fids){ const F=this.F.get(f); if(F) F.loops.forEach(l=>l.forEach(v=>vs.add(v))); } for(const e of eids){ const E=this.E.get(e); if(E){ vs.add(E.a); vs.add(E.b); } } return vs; }
+  /* ---- intersecting ---- */
+  /* stretches of the line p0 + t·dir that lie inside a frozen face region */
+  static _lineIn(R,p0,dir){ const q0=[vdot(p0,R.u),vdot(p0,R.w)], dd=[vdot(dir,R.u),vdot(dir,R.w)], L2=dd[0]*dd[0]+dd[1]*dd[1]; if(L2<1e-18) return []; const nn=[-dd[1],dd[0]], ts=[];
+    R.L.forEach((l,li)=>{ if(R.holeOK&&R.holeOK[li]===false) return; for(let i=0;i<l.length;i++){ const a=l[i],b=l[(i+1)%l.length], sa=(a[0]-q0[0])*nn[0]+(a[1]-q0[1])*nn[1], sb=(b[0]-q0[0])*nn[0]+(b[1]-q0[1])*nn[1]; if((sa>0)===(sb>0)) continue;
+      const k=sa/(sa-sb), x=a[0]+(b[0]-a[0])*k, y=a[1]+(b[1]-a[1])*k; ts.push(((x-q0[0])*dd[0]+(y-q0[1])*dd[1])/L2); } });
+    ts.sort((x,y)=>x-y); const out=[]; for(let i=0;i+1<ts.length;i+=2) out.push([ts[i],ts[i+1]]); return out; }
+  /* add edges where the given faces cut through other faces (here, or frozen regions from elsewhere) */
+  intersectFaces(fids,extra=[],onlyExtra=false){
+    const mine=fids.filter(f=>this.F.has(f)).map(f=>this._region(f)), others=onlyExtra?extra:[...[...this.F.keys()].map(f=>this._region(f)),...extra], segs=[];
+    for(const A of mine) for(const B of others){ if(!B.ext&&B.fid===A.fid) continue; const dir=vcross(A.n,B.n), l2=vdot(dir,dir); if(l2<1e-12) continue;
+      const p0=vsc(vadd(vsc(vcross(B.n,dir),A.d),vsc(vcross(dir,A.n),B.d)),1/l2), ia=Brep._lineIn(A,p0,dir), ib=Brep._lineIn(B,p0,dir);
+      for(const [a0,a1] of ia) for(const [b0,b1] of ib){ const t0=Math.max(a0,b0), t1=Math.min(a1,b1); if((t1-t0)*Math.sqrt(l2)>BT) segs.push([vadd(p0,vsc(dir,t0)),vadd(p0,vsc(dir,t1))]); } }
+    const ids=[]; for(const [p,q] of segs) ids.push(...this._addEdgeRaw(p,q,{}));
+    this.heal(ids); this.rev++; return segs.length;
+  }
   /* ---- push / pull ---- */
   /* a region (like _region) for a planned polygon of points */
   _polyRegion(loops,n,attrs={}){ const [u,w]=basisOf(n); return {n,d:vdot(n,loops[0][0]),u,w,L:loops.map(l=>l.map(p=>[vdot(p,u),vdot(p,w)])),...attrs}; }

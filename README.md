@@ -53,6 +53,7 @@ Everything you draw is loose edges and faces until you group it:
 - Push/Pull works on any loose face: a cap whose sides run straight just moves, otherwise new sides are made; pushing onto the far side cuts a hole through. Curved sides shade smoothly.
 - Move and Rotate work on the selected faces and edges, and connected geometry stretches along; Ctrl-copies weld onto what they touch.
 - Make Group (G) wraps the selection into a group; Explode (Shift+G) puts a group's geometry back. Explode also turns older solid objects (and imported meshes) into editable edges and faces.
-- Offset works on loose faces. Follow Me, Chamfer and Thread still work on the older solid objects.
+- Offset, Scale, Follow Me, Chamfer/Round and Thread all work on loose geometry: Follow Me sweeps a face along picked edges (or along a face's border, or the line you click), Chamfer and Round cut one edge or a whole rim of a closed solid, and Thread replaces a loose cylinder with a threaded one.
+- Union, Subtract and Intersect take groups; the result comes back as an editable group. 3D export keeps each face's paint.
 
 `src/brep.js` is the engine; `python3 build-brep.py` copies it into `index.html`, and `node tests/brep.test.mjs` runs its tests (needs `three` in `node_modules`).

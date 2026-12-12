@@ -26,7 +26,7 @@ class Brep{
     // triangles sharing an edge, flat and in line, join one region
     const par=T.map((t,i)=>i), root=i=>{ while(par[i]!==i) i=par[i]=par[par[i]]; return i; }, dirE=new Map();
     T.forEach((t,i)=>{ for(let k=0;k<3;k++) dirE.set(t[k]+'>'+t[(k+1)%3],i); });
-    T.forEach((t,i)=>{ for(let k=0;k<3;k++){ const j=dirE.get(t[(k+1)%3]+'>'+t[k]); if(j==null||j<i) continue; if(vdot(N[i],N[j])>1-1e-6&&Math.abs(vdot(N[i],vsub(pos[T[j][0]],pos[t[0]])))<1e-6){ const x=root(i),y=root(j); if(x!==y) par[y]=x; } } });
+    T.forEach((t,i)=>{ for(let k=0;k<3;k++){ const j=dirE.get(t[(k+1)%3]+'>'+t[k]); if(j==null||j<i) continue; { const x=root(i),y=root(j); if(x!==y){ const tx=T[x]; if(vdot(N[x],N[y])>1-1e-6&&T[y].every(v=>Math.abs(vdot(N[x],vsub(pos[v],pos[tx[0]])))<1e-6)&&T[x].every(v=>Math.abs(vdot(N[y],vsub(pos[v],pos[T[y][0]])))<1e-6)) par[y]=x; } } } });
     const reg=new Map(); T.forEach((t,i)=>{ const r=root(i); (reg.get(r)||reg.set(r,[]).get(r)).push(i); });
     // boundary of each region, as directed edges chained into loops
     const used=new Set(), faces=[];
@@ -45,9 +45,13 @@ class Brep{
       loops.forEach(l=>l.forEach(v=>used.add(v)));
     }
     // vertices sitting along another face's boundary (T-junctions) are put into that boundary too
-    const H=new Map(), hk=p=>p.map(x=>Math.floor(x/1e-3)).join(); 
-    for(const v of used){ const k=hk(pos[v]); (H.get(k)||H.set(k,[]).get(k)).push(v); }
-    const near=(a,c)=>{ const lo=[0,1,2].map(i=>Math.floor(Math.min(pos[a][i],pos[c][i])/1e-3)), hi=[0,1,2].map(i=>Math.floor(Math.max(pos[a][i],pos[c][i])/1e-3)); if((hi[0]-lo[0]+1)*(hi[1]-lo[1]+1)*(hi[2]-lo[2]+1)>4000) return [...used]; const out=[]; for(let x=lo[0];x<=hi[0];x++)for(let y=lo[1];y<=hi[1];y++)for(let z=lo[2];z<=hi[2];z++){ const s=H.get(x+','+y+','+z); if(s) out.push(...s); } return out; };
+    let el=0, ec=0; for(const f of faces) for(const l of f.loops) for(let k=0;k<l.length;k++){ el+=vlen(vsub(pos[l[k]],pos[l[(k+1)%l.length]])); ec++; }
+    const cs=Math.max(1e-9,ec?el/ec:1e-3), H=new Map(), cell=p=>p.map(x=>Math.floor(x/cs)), hk=c=>c.join();
+    for(const v of used){ const k=hk(cell(pos[v])); (H.get(k)||H.set(k,[]).get(k)).push(v); }
+    // vertices in the cells along a segment (stepping one cell at a time)
+    const near=(a,c)=>{ const A=pos[a], d=vsub(pos[c],A), L=vlen(d), n=Math.min(100000,Math.ceil(L/cs)+1), seen=new Set(), out=[];
+      for(let k=0;k<=n;k++){ const q=cell(vadd(A,vsc(d,k/n))); for(let x=-1;x<=1;x++)for(let y=-1;y<=1;y++)for(let z=-1;z<=1;z++){ const key=(q[0]+x)+','+(q[1]+y)+','+(q[2]+z); if(seen.has(key)) continue; seen.add(key); const s=H.get(key); if(s) out.push(...s); } }
+      return out; };
     for(const f of faces) f.loops=f.loops.map(l=>{ const out=[]; for(let i=0;i<l.length;i++){ const a=l[i],c=l[(i+1)%l.length], A=pos[a], d=vsub(pos[c],A), L2=vdot(d,d); out.push(a);
         const mids=[]; for(const v of near(a,c)){ if(v===a||v===c) continue; const t=vdot(vsub(pos[v],A),d)/L2; if(t<=1e-9||t>=1-1e-9) continue; if(vlen(vsub(vadd(A,vsc(d,t)),pos[v]))<1e-7) mids.push([t,v]); }
         mids.sort((x,y)=>x[0]-y[0]).forEach(m=>out.push(m[1])); } return out; });
@@ -56,9 +60,12 @@ class Brep{
     const fe=new Map();
     for(const f of faces){ const loops=f.loops.map(l=>l.map(VID)); const fid=b.n++; b.F.set(fid,{loops,n:f.n});
       for(const l of loops) for(let i=0;i<l.length;i++){ const a=l[i],c=l[(i+1)%l.length]; if(a===c) continue; if(b.edgeOf(a,c)==null) b._addE(b.n++,a,c,{}); const k=ekey(a,c); (fe.get(k)||fe.set(k,[]).get(k)).push(fid); } }
-    const cs=Math.cos(softDeg*Math.PI/180);
-    for(const [eid,e] of b.E){ const fs=fe.get(ekey(e.a,e.b))||[]; if(fs.length===2){ const d=vdot(b.F.get(fs[0]).n,b.F.get(fs[1]).n); if(d>cs&&d<1-1e-9) e.soft=true; } }
-    for(const v of [...b.V.keys()]) b.mergeAt(v);
+    const cosS=Math.cos(softDeg*Math.PI/180);
+    for(const [eid,e] of b.E){ const fs=fe.get(ekey(e.a,e.b))||[]; if(fs.length===2){ const d=vdot(b.F.get(fs[0]).n,b.F.get(fs[1]).n); if(d>cosS&&d<1-1e-9) e.soft=true; } }
+    // flat neighbours that only met at T-junctions now share edges: join them
+    const flat=[]; for(const [eid,e] of b.E){ const fs=fe.get(ekey(e.a,e.b))||[]; if(fs.length===2&&fs[0]!==fs[1]){ const F1=b.F.get(fs[0]),F2=b.F.get(fs[1]); const o1=b.P(F1.loops[0][0]); if(vdot(F1.n,F2.n)>1-1e-9&&F2.loops[0].every(v=>Math.abs(vdot(F1.n,vsub(b.P(v),o1)))<1e-7)) flat.push(eid); } }
+    if(flat.length) b.deleteEdges(flat);
+    for(const v of [...b.V.keys()]) if(b.V.has(v)) b.mergeAt(v);
     b.rev++; return b;
   }
   constructor(){ this.V=new Map(); this.E=new Map(); this.F=new Map(); this.K=new Map(); this.A=new Map(); this.H=new Map(); this.C={}; this.n=1; this.cv=1; this.rev=0; this.uid=Brep.U=(Brep.U||0)+1; }
@@ -382,6 +389,14 @@ class Brep{
       // and the far face's matching piece goes too
       for(const [g,G] of [...this.F]) if(this._loopKey(G.loops[0])===key) this.F.delete(g); }
     return {made};
+  }
+  /* add another Brep as it is (fast): vertices at the same spot join, nothing is split or re-made */
+  addRaw(other){
+    const vm=new Map(), V=v=>{ let i=vm.get(v); if(i==null){ i=this.vert(other.P(v)); vm.set(v,i); } return i; }, cvMap=new Map(), out=[];
+    for(const e of other.E.values()){ const a=V(e.a),c=V(e.b); if(a===c||this.edgeOf(a,c)!=null) continue; let cv=e.cv; if(cv){ if(!cvMap.has(cv)){ const n=this.cv++; cvMap.set(cv,n); if(other.C[cv]) this.C[n]=JSON.parse(JSON.stringify(other.C[cv])); } cv=cvMap.get(cv); } this._addE(this.n++,a,c,{cv,soft:e.soft,hid:e.hid}); }
+    const keys=new Set([...this.F.values()].map(f=>this._loopKey(f.loops[0])));
+    for(const f of other.F.values()){ const loops=f.loops.map(l=>l.map(V)); const k=this._loopKey(loops[0]); if(keys.has(k)) continue; keys.add(k); const id=this.n++; this.F.set(id,{loops,n:f.n.slice(),c:f.c,m:f.m}); out.push(id); }
+    this.rev++; return out;
   }
   /* drop vertices with no edges, and faces whose edges are gone */
   tidy(){ for(const [fid,f] of [...this.F]) if(!f.loops.every(l=>this._loopClosed(l))) this.F.delete(fid); for(const v of [...this.V.keys()]) if(!this.A.get(v).size) this._delV(v); }

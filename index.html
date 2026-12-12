@@ -4400,7 +4400,7 @@ class Brep{
     // triangles sharing an edge, flat and in line, join one region
     const par=T.map((t,i)=>i), root=i=>{ while(par[i]!==i) i=par[i]=par[par[i]]; return i; }, dirE=new Map();
     T.forEach((t,i)=>{ for(let k=0;k<3;k++) dirE.set(t[k]+'>'+t[(k+1)%3],i); });
-    T.forEach((t,i)=>{ for(let k=0;k<3;k++){ const j=dirE.get(t[(k+1)%3]+'>'+t[k]); if(j==null||j<i) continue; if(vdot(N[i],N[j])>1-1e-6&&Math.abs(vdot(N[i],vsub(pos[T[j][0]],pos[t[0]])))<1e-6){ const x=root(i),y=root(j); if(x!==y) par[y]=x; } } });
+    T.forEach((t,i)=>{ for(let k=0;k<3;k++){ const j=dirE.get(t[(k+1)%3]+'>'+t[k]); if(j==null||j<i) continue; { const x=root(i),y=root(j); if(x!==y){ const tx=T[x]; if(vdot(N[x],N[y])>1-1e-6&&T[y].every(v=>Math.abs(vdot(N[x],vsub(pos[v],pos[tx[0]])))<1e-6)&&T[x].every(v=>Math.abs(vdot(N[y],vsub(pos[v],pos[T[y][0]])))<1e-6)) par[y]=x; } } } });
     const reg=new Map(); T.forEach((t,i)=>{ const r=root(i); (reg.get(r)||reg.set(r,[]).get(r)).push(i); });
     // boundary of each region, as directed edges chained into loops
     const used=new Set(), faces=[];
@@ -4419,9 +4419,13 @@ class Brep{
       loops.forEach(l=>l.forEach(v=>used.add(v)));
     }
     // vertices sitting along another face's boundary (T-junctions) are put into that boundary too
-    const H=new Map(), hk=p=>p.map(x=>Math.floor(x/1e-3)).join(); 
-    for(const v of used){ const k=hk(pos[v]); (H.get(k)||H.set(k,[]).get(k)).push(v); }
-    const near=(a,c)=>{ const lo=[0,1,2].map(i=>Math.floor(Math.min(pos[a][i],pos[c][i])/1e-3)), hi=[0,1,2].map(i=>Math.floor(Math.max(pos[a][i],pos[c][i])/1e-3)); if((hi[0]-lo[0]+1)*(hi[1]-lo[1]+1)*(hi[2]-lo[2]+1)>4000) return [...used]; const out=[]; for(let x=lo[0];x<=hi[0];x++)for(let y=lo[1];y<=hi[1];y++)for(let z=lo[2];z<=hi[2];z++){ const s=H.get(x+','+y+','+z); if(s) out.push(...s); } return out; };
+    let el=0, ec=0; for(const f of faces) for(const l of f.loops) for(let k=0;k<l.length;k++){ el+=vlen(vsub(pos[l[k]],pos[l[(k+1)%l.length]])); ec++; }
+    const cs=Math.max(1e-9,ec?el/ec:1e-3), H=new Map(), cell=p=>p.map(x=>Math.floor(x/cs)), hk=c=>c.join();
+    for(const v of used){ const k=hk(cell(pos[v])); (H.get(k)||H.set(k,[]).get(k)).push(v); }
+    // vertices in the cells along a segment (stepping one cell at a time)
+    const near=(a,c)=>{ const A=pos[a], d=vsub(pos[c],A), L=vlen(d), n=Math.min(100000,Math.ceil(L/cs)+1), seen=new Set(), out=[];
+      for(let k=0;k<=n;k++){ const q=cell(vadd(A,vsc(d,k/n))); for(let x=-1;x<=1;x++)for(let y=-1;y<=1;y++)for(let z=-1;z<=1;z++){ const key=(q[0]+x)+','+(q[1]+y)+','+(q[2]+z); if(seen.has(key)) continue; seen.add(key); const s=H.get(key); if(s) out.push(...s); } }
+      return out; };
     for(const f of faces) f.loops=f.loops.map(l=>{ const out=[]; for(let i=0;i<l.length;i++){ const a=l[i],c=l[(i+1)%l.length], A=pos[a], d=vsub(pos[c],A), L2=vdot(d,d); out.push(a);
         const mids=[]; for(const v of near(a,c)){ if(v===a||v===c) continue; const t=vdot(vsub(pos[v],A),d)/L2; if(t<=1e-9||t>=1-1e-9) continue; if(vlen(vsub(vadd(A,vsc(d,t)),pos[v]))<1e-7) mids.push([t,v]); }
         mids.sort((x,y)=>x[0]-y[0]).forEach(m=>out.push(m[1])); } return out; });
@@ -4430,9 +4434,12 @@ class Brep{
     const fe=new Map();
     for(const f of faces){ const loops=f.loops.map(l=>l.map(VID)); const fid=b.n++; b.F.set(fid,{loops,n:f.n});
       for(const l of loops) for(let i=0;i<l.length;i++){ const a=l[i],c=l[(i+1)%l.length]; if(a===c) continue; if(b.edgeOf(a,c)==null) b._addE(b.n++,a,c,{}); const k=ekey(a,c); (fe.get(k)||fe.set(k,[]).get(k)).push(fid); } }
-    const cs=Math.cos(softDeg*Math.PI/180);
-    for(const [eid,e] of b.E){ const fs=fe.get(ekey(e.a,e.b))||[]; if(fs.length===2){ const d=vdot(b.F.get(fs[0]).n,b.F.get(fs[1]).n); if(d>cs&&d<1-1e-9) e.soft=true; } }
-    for(const v of [...b.V.keys()]) b.mergeAt(v);
+    const cosS=Math.cos(softDeg*Math.PI/180);
+    for(const [eid,e] of b.E){ const fs=fe.get(ekey(e.a,e.b))||[]; if(fs.length===2){ const d=vdot(b.F.get(fs[0]).n,b.F.get(fs[1]).n); if(d>cosS&&d<1-1e-9) e.soft=true; } }
+    // flat neighbours that only met at T-junctions now share edges: join them
+    const flat=[]; for(const [eid,e] of b.E){ const fs=fe.get(ekey(e.a,e.b))||[]; if(fs.length===2&&fs[0]!==fs[1]){ const F1=b.F.get(fs[0]),F2=b.F.get(fs[1]); const o1=b.P(F1.loops[0][0]); if(vdot(F1.n,F2.n)>1-1e-9&&F2.loops[0].every(v=>Math.abs(vdot(F1.n,vsub(b.P(v),o1)))<1e-7)) flat.push(eid); } }
+    if(flat.length) b.deleteEdges(flat);
+    for(const v of [...b.V.keys()]) if(b.V.has(v)) b.mergeAt(v);
     b.rev++; return b;
   }
   constructor(){ this.V=new Map(); this.E=new Map(); this.F=new Map(); this.K=new Map(); this.A=new Map(); this.H=new Map(); this.C={}; this.n=1; this.cv=1; this.rev=0; this.uid=Brep.U=(Brep.U||0)+1; }
@@ -4757,6 +4764,14 @@ class Brep{
       for(const [g,G] of [...this.F]) if(this._loopKey(G.loops[0])===key) this.F.delete(g); }
     return {made};
   }
+  /* add another Brep as it is (fast): vertices at the same spot join, nothing is split or re-made */
+  addRaw(other){
+    const vm=new Map(), V=v=>{ let i=vm.get(v); if(i==null){ i=this.vert(other.P(v)); vm.set(v,i); } return i; }, cvMap=new Map(), out=[];
+    for(const e of other.E.values()){ const a=V(e.a),c=V(e.b); if(a===c||this.edgeOf(a,c)!=null) continue; let cv=e.cv; if(cv){ if(!cvMap.has(cv)){ const n=this.cv++; cvMap.set(cv,n); if(other.C[cv]) this.C[n]=JSON.parse(JSON.stringify(other.C[cv])); } cv=cvMap.get(cv); } this._addE(this.n++,a,c,{cv,soft:e.soft,hid:e.hid}); }
+    const keys=new Set([...this.F.values()].map(f=>this._loopKey(f.loops[0])));
+    for(const f of other.F.values()){ const loops=f.loops.map(l=>l.map(V)); const k=this._loopKey(loops[0]); if(keys.has(k)) continue; keys.add(k); const id=this.n++; this.F.set(id,{loops,n:f.n.slice(),c:f.c,m:f.m}); out.push(id); }
+    this.rev++; return out;
+  }
   /* drop vertices with no edges, and faces whose edges are gone */
   tidy(){ for(const [fid,f] of [...this.F]) if(!f.loops.every(l=>this._loopClosed(l))) this.F.delete(fid); for(const v of [...this.V.keys()]) if(!this.A.get(v).size) this._delV(v); }
 }
@@ -5079,6 +5094,124 @@ function explodeSolid(o){
   const nb=Brep.fromTriangles(t); for(const f of nb.F.values()){ if(o.mat) f.m=o.mat; else if(o.color!==DEF) f.c=o.color; }
   L.b.merge(nb); L.b.rev++; objs=objs.filter(x=>x!==o); return L;
 }
+
+/* ---------- solid tools on loose geometry ---------- */
+const solidLike=o=>isSolid(o)||(isGeo(o)&&o.b.F.size>0);
+const triGeom=t=>{ const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.Float32BufferAttribute(t,3)); g.computeVertexNormals(); return g; };
+const geoArr=g=>{ if(g.index) g=g.toNonIndexed(); return Array.from(g.attributes.position.array); };
+function geoTriW(o,fids){ const M=M4(o), out=[], v=V3(); for(const f of fids){ const t=o.b.triangulate(f); for(let i=0;i<t.length;i+=3){ v.set(t[i],t[i+1],t[i+2]).applyMatrix4(M); out.push(v.x,v.y,v.z); } } return out; }
+/* every edge of a connected piece has exactly two faces */
+function geoClosed(b,comp){ const fs=new Set(comp.f); for(const e of comp.e){ const n=b.facesOfEdge(e).filter(f=>fs.has(f)).length; if(n!==2) return false; } return comp.f.length>3; }
+/* swap a connected piece for new triangles (in world space), keeping its main paint */
+function geoReplace(o,comp,triW,keepPaint=true,soft=20){
+  const b=o.b, cs={}; for(const f of comp.f){ const F=b.F.get(f); if(!F) continue; const k=F.m?'m:'+F.m:F.c||''; cs[k]=(cs[k]||0)+1; }
+  const top=keepPaint?Object.entries(cs).sort((a,c)=>c[1]-a[1])[0]?.[0]||'':'';
+  b.extract(comp.f,comp.e);
+  const iM=M4(o).invert(), v=V3(), L=[]; for(let i=0;i<triW.length;i+=3){ v.set(triW[i],triW[i+1],triW[i+2]).applyMatrix4(iM); L.push(v.x,v.y,v.z); }
+  const nb=Brep.fromTriangles(L,soft); if(top) for(const f of nb.F.values()){ if(top.startsWith('m:')) f.m=top.slice(2); else f.c=top; }
+  b.addRaw(nb); b.rev++; return nb;
+}
+/* the two faces along a loose edge, set up like analyzeEdge() so the chamfer cutters can use them */
+function geoEdgeInfo(o,eid){
+  const b=o.b, E=b.E.get(eid); if(!E) return null; const q=Q(o), P=wld(o,b.P(E.a)), Qp=wld(o,b.P(E.b)), t=Qp.clone().sub(P).normalize(), fs=b.facesOfEdge(eid);
+  if(fs.length!==2) return null;
+  const ml=b.P(E.a).map((x,i)=>(x+b.P(E.b)[i])/2), len=P.distanceTo(Qp);
+  const F=fs.map(f=>{ const Fn=b.F.get(f).n, n=V3(...Fn).applyQuaternion(q).normalize(), al=vcross(Fn,vnorm(vsub(b.P(E.b),b.P(E.a))));
+    const eps=Math.max(1e-6,len*1e-3), inside=b.inFace(f,vadd(ml,vsc(al,eps)),eps*0.1); const a=n.clone().cross(t).normalize(); const aw=V3(...al).applyQuaternion(q);
+    if(aw.dot(a)<0) a.negate(); if(!inside) a.negate(); return {n,a,fid:f}; });
+  if(E.cv){ for(const [i,f] of fs.entries()){ const Fd=b.F.get(f); const li=Fd.loops.findIndex(l=>l.includes(E.a)&&l.includes(E.b)&&l.length>=12&&l.every((v,k)=>b.E.get(b.edgeOf(v,l[(k+1)%l.length]))?.cv));
+      if(li<0) continue; const n=F[i].n, D=makeDP(wld(o,b.P(Fd.loops[li][0])),n,null);
+      return {mode:'loop',R:{D},loop:Fd.loops[li].map(v=>toPl(D,wld(o,b.P(v)))),isHole:li>0,sv:F[1-i].a.dot(n)<0?-1:1,E:{P,Q:Qp,t}}; } }
+  return {mode:'edge',A:F[0],B:F[1],convex:F[1].a.dot(F[0].n)<0,E:{P,Q:Qp,t}};
+}
+function geoChamfer(o,eid){
+  const b=o.b, info=geoEdgeInfo(o,eid); if(!info) return toast('That edge isn’t between two faces');
+  const comp=b.connected([b.E.get(eid).a]); if(!geoClosed(b,comp)) return toast('Chamfer and round need a closed solid. Close up any open faces first.');
+  const s=opts.chs, kind=opts.chk;
+  busy(async()=>{
+    const add=info.mode==='loop'?info.sv>0:!info.convex, g=info.mode==='loop'?loopCutter(info,kind,s):edgeCutter(info.E,info.A,info.B,kind,s,info.convex);
+    const tri=geoArr(await csgRun(triGeom(geoTriW(o,comp.f)),[g],add?'add':'sub')); if(tri.length<9) return toast('That chamfer is too big for this solid');
+    snapshot(); geoReplace(o,comp,tri); clearEsel(); clearPreview(); rebuild();
+    toast(`${kind==='rd'?'Rounded':'Chamfered'} ${info.mode==='loop'?'a whole rim':info.convex?'one edge':'an inside corner'}`);
+  });
+}
+/* a loose cylinder: two round caps of the same size facing apart, with only its sides between them */
+function geoCylinder(o,fid){
+  const b=o.b, F0=b.F.get(fid); if(!F0) return null; const comp=b.connected([F0.loops[0][0]]), caps=[];
+  for(const f of comp.f){ const F=b.F.get(f); if(F.loops.length!==1||F.loops[0].length<8) continue; const P=F.loops[0].map(v=>b.P(v)), c=[0,1,2].map(k=>P.reduce((a,p)=>a+p[k],0)/P.length);
+    const rs=P.map(p=>Math.hypot(p[0]-c[0],p[1]-c[1],p[2]-c[2])), r=rs.reduce((a,x)=>a+x,0)/rs.length; if(rs.some(x=>Math.abs(x-r)>r*0.02)) continue; caps.push({c,r,n:F.n,seg:P.length}); }
+  if(caps.length!==2||Math.abs(caps[0].r-caps[1].r)>caps[0].r*0.02||comp.f.length!==2+caps[0].seg) return null;
+  const A=wld(o,caps[0].c), B=wld(o,caps[1].c), ax=B.clone().sub(A), h=ax.length(); if(h<MIN) return null; ax.normalize();
+  return {comp,A,ax,h,r:caps[0].r,seg:caps[0].seg};
+}
+function geoThread(o,fid){
+  const cy=geoCylinder(o,fid); if(!cy) return toast('Threads go on a cylinder that stands on its own (two round ends). Group or separate it first.');
+  const q=new THREE.Quaternion().setFromUnitVectors(YL,cy.ax), c={type:'cyl',x:cy.A.x,y:cy.A.y,z:cy.A.z,r:cy.r,h:cy.h,seg:Math.max(cy.seg,32),q:q.toArray()};
+  applyThread(c); snapshot(); busy(()=>{ geoReplace(o,cy.comp,geoArr(worldGeom(c)),true,80); clearEsel(); rebuild(); toast(threadMsg(1)); });
+}
+/* ordered vertices of a chain of edges; closed when it loops */
+function geoChain(b,eids){
+  const adj=new Map(); for(const e of eids){ const E=b.E.get(e); if(!E) continue; for(const [x,y] of [[E.a,E.b],[E.b,E.a]]) (adj.get(x)||adj.set(x,[]).get(x)).push(y); }
+  if(!adj.size) return null; let start=[...adj].find(([v,n])=>n.length===1)?.[0]; const closed=start==null; if(closed) start=adj.keys().next().value;
+  if([...adj.values()].some(n=>n.length>2)) return null;
+  const out=[start], seen=new Set([start]); let v=start;
+  for(;;){ const nx=adj.get(v).find(w=>!seen.has(w)); if(nx==null) break; out.push(nx); seen.add(nx); v=nx; }
+  return out.length===adj.size?{v:out,closed}:null;
+}
+/* edges running on from one edge through simple joints (not through the profile face) */
+function geoRun(b,eid,skipV){
+  const out=new Set([eid]), st=[eid];
+  while(st.length){ const E=b.E.get(st.pop()); for(const v of [E.a,E.b]){ if(skipV.has(v)) continue; const es=[...b.A.get(v)]; if(es.length!==2) continue; for(const x of es) if(!out.has(x)){ out.add(x); st.push(x); } } }
+  return [...out];
+}
+/* sweep a profile ring (world points) along a path (world points) */
+function sweep3(prof,path,closed){
+  const pc=prof.reduce((a,p)=>a.add(p),V3()).divideScalar(prof.length);
+  if(closed){ let k=0,bd=Infinity; path.forEach((p,i)=>{ const d=p.distanceTo(pc); if(d<bd){bd=d;k=i;} }); path=[...path.slice(k),...path.slice(0,k)]; }
+  else if(pc.distanceTo(path.at(-1))<pc.distanceTo(path[0])) path=path.slice().reverse();
+  const n=path.length, dir=i=>path[(i+1)%n].clone().sub(path[i%n]).normalize(), m=closed?n:n-1;
+  const proj=(ring,d,o,nn)=>ring.map(p=>{ const den=nn.dot(d); const t=Math.abs(den)<1e-9?0:nn.dot(o.clone().sub(p))/den; return p.clone().addScaledVector(d,t); });
+  const n0=closed?dir(n-1).add(dir(0)).normalize():dir(0);
+  const rings=[proj(prof,dir(0),path[0],n0)];
+  for(let i=1;i<=m;i++){ const din=dir(i-1), nn=(!closed&&i===n-1)?din:din.clone().add(dir(i%n)).normalize(); rings.push(proj(rings.at(-1),din,path[i%n],nn)); }
+  const tri=[], put=(...ps)=>ps.forEach(p=>tri.push(p.x,p.y,p.z)), k=prof.length;
+  for(let r=0;r+1<rings.length;r++) for(let j=0;j<k;j++){ const a=rings[r][j],b=rings[r][(j+1)%k],c=rings[r+1][(j+1)%k],d=rings[r+1][j]; put(a,b,c,a,c,d); }
+  if(!closed){ const D=makeDP(rings[0][0],dir(0),null), sh=rings[0].map(p=>new THREE.Vector2(...toPl(D,p))); const tr=THREE.ShapeUtils.triangulateShape(sh,[]);
+    const ar=(p,q,r)=>(q.x-p.x)*(r.y-p.y)-(q.y-p.y)*(r.x-p.x); let sa=0; for(let i=0;i<sh.length;i++){ const p=sh[i],q=sh[(i+1)%sh.length]; sa+=p.x*q.y-q.x*p.y; }
+    // the caps run against the ring order at the start and with it at the end, so they close the tube
+    for(let [a,b,c] of tr){ if(Math.sign(ar(sh[a],sh[b],sh[c]))!==Math.sign(sa)) [b,c]=[c,b]; put(rings[0][a],rings[0][c],rings[0][b]); const L=rings.at(-1); put(L[a],L[b],L[c]); } }
+  // make the faces point outward
+  let vol=0; for(let i=0;i<tri.length;i+=9) vol+=V3(tri[i],tri[i+1],tri[i+2]).dot(V3(tri[i+3],tri[i+4],tri[i+5]).cross(V3(tri[i+6],tri[i+7],tri[i+8])));
+  if(vol<0) for(let i=0;i<tri.length;i+=9) for(let k2=0;k2<3;k2++){ const t=tri[i+3+k2]; tri[i+3+k2]=tri[i+6+k2]; tri[i+6+k2]=t; }
+  return tri;
+}
+function geoFollow(o,fid,pathV,closed){
+  const b=o.b, F=b.F.get(fid); if(!F) return; const prof=F.loops[0].map(v=>wld(o,b.P(v))), path=pathV.map(v=>wld(o,b.P(v)));
+  if(path.length<2) return toast('The path needs at least one edge');
+  const tri=sweep3(prof,path,closed); snapshot();
+  const paint=F.m?{m:F.m}:F.c?{c:F.c}:null; b.deleteFaces([fid]);
+  const iM=M4(o).invert(), v=V3(), L=[]; for(let i=0;i<tri.length;i+=3){ v.set(tri[i],tri[i+1],tri[i+2]).applyMatrix4(iM); L.push(v.x,v.y,v.z); }
+  const nb=Brep.fromTriangles(L); if(paint) for(const f of nb.F.values()) Object.assign(f,paint);
+  b.addRaw(nb); b.rev++; T={phase:0}; clearEsel(); rebuild(); hint(HINTS.follow); toast('Swept the face along the path');
+}
+function followGeoClick(g){
+  if(!g||!isGeo(g.o)) return toast(T.gprof?'Click the path: an edge, or a face to follow its border':'Click the profile face first');
+  const b=g.o.b;
+  if(!T.gprof){
+    if(g.k!=='f') return toast('Click the profile face first (the shape to sweep)');
+    if(esel.o===g.o.id&&esel.e.size&&!esel.f.has(g.id)){ const ch=geoChain(b,[...esel.e]); if(!ch) return toast('The selected path edges must form one unbroken line'); return geoFollow(g.o,g.id,ch.v,ch.closed); }
+    T={phase:1,gprof:{o:g.o.id,fid:g.id}}; clearEsel(); esel.o=g.o.id; esel.f.add(g.id); rebuild(false);
+    return hint('Profile picked. Now click the path: an edge (it follows the connected line) or a face (it follows its border).');
+  }
+  if(g.o.id!==T.gprof.o) return toast('Pick a path in the same geometry as the profile');
+  const P=b.F.get(T.gprof.fid); if(!P) return (T={phase:0});
+  let ch;
+  if(g.k==='f'){ if(g.id===T.gprof.fid) return toast('Pick a different face as the path'); ch={v:b.F.get(g.id).loops[0].slice(),closed:true}; }
+  else ch=geoChain(b,geoRun(b,g.id,new Set(P.loops[0])));
+  if(!ch) return toast('Couldn’t follow that path. Select its edges first, then click the profile.');
+  geoFollow(g.o,T.gprof.fid,ch.v,ch.closed);
+}
+
 /* pull grouped geometry back out into the loose geometry */
 function explodeGeo(m){
   const L=objs.find(x=>isGeo(x)&&!x.gid&&x!==m)||(()=>{ const o={id:nextId++,type:'geo',x:0,y:0,z:0,h:0,q:[0,0,0,1],color:DEF,b:new Brep()}; objs.push(o); return o; })();
@@ -5234,6 +5367,7 @@ function setTool(t){
   document.querySelector('#locks [data-l=""]').textContent=t==='rotate'?'Blue (default)':'Free';
   el.style.cursor={select:'default',orbit:'grab',paint:'cell'}[t]||'crosshair';
   if(t!=='tape') showDim(null);
+  if(t==='scale'){ if(eselN()){ const st=geoGrab(null); const B=st&&geoBounds(st); if(B&&!B.isEmpty()){ T={phase:0,sc:{ids:[],geo:st,B,H:scaleHandles(B)}}; drawScale(-1); } } else if(sel.size) scaleSelect([...sel]); }
   renderPanel();
 }
 function cancelTool(){
@@ -5820,23 +5954,28 @@ function scaleDown(){
   if(T.drag){ scaleMove(); return scaleCommit(); }
   const hi=hotHandle();
   if(hi>=0){ const h=T.sc.H[hi], dir=h.p.clone().sub(h.a), L=dir.length(); if(L<1e-9) return;
-    snapshot(); T.phase=1; T.dragStart=true; T.began=true; T.drag={h,dir:dir.normalize(),L,orig:T.sc.ids.map(i=>clone(objById(i))),f:V3(1,1,1)}; return; }
-  const hit=pickAny(); if(!hit){ T={phase:0}; drawScale(-1); sel.clear(); return rebuild(false); }
+    snapshot(); if(T.sc.geo){ const o=objById(T.sc.geo.id); if(o) T.sc.geo.b=o.b.clone(); } T.phase=1; T.dragStart=true; T.began=true; T.drag={h,dir:dir.normalize(),L,orig:T.sc.ids.map(i=>clone(objById(i))),geo:T.sc.geo,f:V3(1,1,1)}; return; }
+  { const g=pickGeo(); if(g&&geoEditable(g.o)){ const inSel=esel.o===g.o.id&&(g.k==='e'?esel.e.has(g.id):esel.f.has(g.id)); if(!inSel) clearEsel(); const st=geoGrab(g); if(!st) return; sel.clear(); const B=geoBounds(st); if(B.isEmpty()) return; T={phase:0,sc:{ids:[],geo:st,B,H:scaleHandles(B)}}; rebuild(false); return drawScale(-1); } }
+  const hit=pickAny(); if(!hit){ T={phase:0}; drawScale(-1); sel.clear(); clearEsel(); return rebuild(false); }
   scaleSelect(idsFor(objById(hit.object.userData.id)));
 }
-function applyScaleF(f){ const D=T.drag; D.f=f; for(const g of D.orig){ const o=objById(g.id); if(o) scaleOne(o,g,D.h.a,f); } }
+function geoBounds(st){ const o=objById(st.id), B=new THREE.Box3(); if(o) for(const v of st.vids) if(o.b.V.has(v)) B.expandByPoint(wld(o,o.b.P(v))); return B; }
+const scBounds=()=>T.sc.geo?geoBounds(T.sc.geo):selBounds(T.sc.ids);
+function applyScaleF(f){ const D=T.drag; D.f=f;
+  if(D.geo){ const st=D.geo, o=objById(st.id), a=D.h.a; if(!o) return; o.b=st.b.clone(); o.b.moveVerts(st.vids,p=>{ const w=wld(o,p).sub(a); return loc(o,V3(a.x+w.x*f.x,a.y+w.y*f.y,a.z+w.z*f.z)); }); o.b.settle(st.vids); o.b.rev++; return; }
+  for(const g of D.orig){ const o=objById(g.id); if(o) scaleOne(o,g,D.h.a,f); } }
 function scaleMove(){
   if(!T.drag){ if(T.sc) drawScale(hotHandle()); else hoverObj(); return; }
   const D=T.drag, s2=rayLineParam(D.h.a,D.dir); if(s2===null) return;
   let k=Math.max(0.01,s2/D.L); if(gsnap.checked) k=Math.max(0.05,Math.round(k*20)/20);
   const f=D.h.kind==='corner'?V3(k,k,k):V3(D.h.kind==='x'?k:1,D.h.kind==='y'?k:1,D.h.kind==='z'?k:1);
-  applyScaleF(f); rebuild(false,false); T.sc.B=selBounds(T.sc.ids); drawScale(-1);
+  applyScaleF(f); rebuild(false,false); T.sc.B=scBounds(); drawScale(-1);
   setV(k.toFixed(2)+'×'); showTip(`${D.h.kind==='corner'?'Even':'Stretch '+AXN[D.h.kind]} · ${k.toFixed(2)}×`);
 }
-function scaleCommit(){ const ids=T.sc.ids; T.began=false; T.drag=null; T.phase=0; showTip(null); rebuild(); T.sc.B=selBounds(ids); T.sc.H=scaleHandles(T.sc.B); drawScale(-1); }
+function scaleCommit(){ T.began=false; T.drag=null; T.phase=0; showTip(null); rebuild(); T.sc.B=scBounds(); T.sc.H=scaleHandles(T.sc.B); drawScale(-1); }
 function scaleTyped(str){
   const hasUnit=/[a-z'"]/i.test(str), n=hasUnit?parseLen(str):parseFloat(str); if(!(n>0)) return toast('Type a factor like 2, or a size like 3m');
-  let D=T.drag; if(!D){ const corner=T.sc.H[7]; snapshot(); T.began=true; D=T.drag={h:corner,dir:corner.p.clone().sub(corner.a).normalize(),L:corner.p.distanceTo(corner.a),orig:T.sc.ids.map(i=>clone(objById(i)))}; }
+  let D=T.drag; if(!D){ const corner=T.sc.H[7]; snapshot(); T.began=true; if(T.sc.geo){ const o=objById(T.sc.geo.id); if(o) T.sc.geo.b=o.b.clone(); } D=T.drag={h:corner,dir:corner.p.clone().sub(corner.a).normalize(),L:corner.p.distanceTo(corner.a),orig:T.sc.ids.map(i=>clone(objById(i))),geo:T.sc.geo}; }
   const size=D.h.kind==='corner'?T.sc.B.getSize(V3()).x/(D.f?.x||1):D.L;
   const k=hasUnit?n/(D.h.kind==='corner'?(size||D.L):D.L):n;
   applyScaleF(D.h.kind==='corner'?V3(k,k,k):V3(D.h.kind==='x'?k:1,D.h.kind==='y'?k:1,D.h.kind==='z'?k:1)); scaleCommit();
@@ -5844,9 +5983,10 @@ function scaleTyped(str){
 
 /* follow me (in the path's own plane) */
 function followClick(){
-  const h=pickAny(); if(!h) return toast(T.prof?'Click the path':'Click a flat profile face first');
+  if(T.gprof||(!T.prof&&eselN())) return followGeoClick(pickGeo());
+  const h=pickAny()||(pickGeo()?{object:{userData:{id:pickGeo().o.id}}}:null); if(!h) return toast(T.prof?'Click the path':'Click a flat profile face first');
   const o=objById(h.object.userData.id);
-  if(isGeo(o)) return toast('Follow Me works on shapes drawn before loose geometry for now. It’s coming to loose faces next.');
+  if(isGeo(o)||T.gprof) return followGeoClick(pickGeo());
   if(!T.prof){
     if(o.type==='path'||o.type==='mesh'||o.type==='img'||o.h>=FLAT) return toast('Pick a flat face as the profile: draw its cross-section first');
     T={phase:1,prof:o.id}; sel=new Set([o.id]); rebuild(false); hint('Profile chosen. Now click the path: a drawn path, a face, or a solid (follows its end edge).'); return;
@@ -5969,6 +6109,9 @@ function loopCutter(info,kind,s){
   const g=sweep(loop,true,prof,0,isHole?1:-1); g.applyMatrix4(new THREE.Matrix4().compose(R.D.o,R.D.q,V3(1,1,1))); return g;
 }
 function hoverEdge(){
+  { const g=pickGeo(); if(g&&isGeo(g.o)){ clearPreview(); setHover(null); if(g.k!=='e') return showTip('Point at an edge'); const info=geoEdgeInfo(g.o,g.id), what=opts.chk==='rd'?'Round':'Chamfer';
+    if(info?.mode==='loop'){ const ring=info.loop.map(p=>fromPl(info.R.D,p[0],p[1])); ring.push(ring[0].clone()); pLine(ring,0xff8a00); return showTip(`${what} this ${info.sv<0?'rim':'inside rim'}`); }
+    if(info) pLine([info.E.P,info.E.Q],0xff8a00); return showTip(info?`${what} this ${info.convex?'edge':'inside corner'} · ${fmt(info.E.Q.distanceTo(info.E.P))}`:'Not between two faces'); } }
   clearPreview(); const h=pickFace(); setHover(h?h.object:null); if(!h) return showTip(null);
   const o=objById(h.object.userData.id); if(!(o.type==='mesh'||opts.chm==='edge')) return showTip(null);
   const E=pickEdge(); if(!E) return showTip(null); const info=analyzeEdge(E), what=opts.chk==='rd'?'Round':'Chamfer';
@@ -5991,7 +6134,7 @@ function chamferEdge(){
 }
 function chamferClick(){
   const h=pickFace(); if(!h) return; const o=objById(h.object.userData.id);
-  if(isGeo(o)) return toast('Chamfer and round work on shapes drawn before loose geometry for now. Coming to loose solids next.');
+  if(isGeo(o)){ const g=pickGeo(); if(!g||g.k!=='e') return toast('Click an edge of the solid to chamfer or round it'); return geoChamfer(g.o,g.id); }
   if(o.type==='mesh'||opts.chm==='edge') return chamferEdge();
   if(!isSolid(o)) return toast('Chamfer works on solids: pull the face out first');
   const ed={k:opts.chk,s:opts.chs,e:opts.che};
@@ -6007,7 +6150,7 @@ function applyThread(o){
 function threadMsg(n){ const t=curThread(); return t?`${t.label} applied${n>1?` to ${n} cylinders`:''}${opts.thset?` · ⌀ ${fmt(t.d)}`:''}`:`Thread applied${n>1?` to ${n} cylinders`:''}`; }
 function threadClick(){
   const h=pickFace(); if(!h) return; const o=objById(h.object.userData.id);
-  if(isGeo(o)) return toast('Threads go on cylinders made before loose geometry for now. Coming to loose cylinders next.');
+  if(isGeo(o)) return geoThread(o,h.object.userData.fid[h.faceIndex]);
   if(!(o.type==='cyl'&&isSolid(o))) return toast('Threads go on cylinders');
   snapshot(); applyThread(o); rebuild(); toast(threadMsg(1));
 }
@@ -6018,7 +6161,7 @@ function threadSelected(){
 
 /* booleans, groups, transforms */
 function boolean(op){
-  const list=[...sel].map(objById).filter(isSolid);
+  const list=[...sel].map(objById).filter(solidLike);
   if(list.length<2) return toast('Select two or more solids');
   const [a,...rest]=list, OP={union:ADDITION,subtract:SUBTRACTION,intersect:INTERSECTION}[op];
   busy(async()=>{
@@ -6026,7 +6169,11 @@ function boolean(op){
     if(!m) return toast('The result is empty: the solids don’t overlap');
     snapshot(); const drop=new Set(list.map(o=>o.id));
     objs=objs.filter(o=>!drop.has(o.id));
-    Object.assign(m,{id:nextId++,color:a.color,gid:a.gid,name:a.name}); objs.push(m); sel=new Set([m.id]); prune(); rebuild();
+    if(list.some(isGeo)){ let gid=a.gid; if(!gid||list.some(o=>o.gid!==gid)){ gid=nextGid++; groups.push({id:gid,name:a.name||'Group '+(groups.length+1)}); }
+      const nb=Brep.fromTriangles(m.tri.map((v,i)=>v+[m.x,m.y,m.z][i%3])); const paint=isGeo(a)?null:a.mat?{m:a.mat}:a.color!==DEF?{c:a.color}:null; if(paint) for(const f of nb.F.values()) Object.assign(f,paint);
+      const no={id:nextId++,type:'geo',x:0,y:0,z:0,h:0,q:[0,0,0,1],color:isGeo(a)?a.color:DEF,b:nb,gid}; if(isGeo(a)&&a.mat) no.mat=a.mat; objs.push(no); sel=new Set([no.id]); }
+    else { Object.assign(m,{id:nextId++,color:a.color,gid:a.gid,name:a.name}); objs.push(m); sel=new Set([m.id]); }
+    prune(); rebuild();
     toast({union:'Joined',subtract:'Subtracted',intersect:'Intersected'}[op]+` ${list.length} solids`);
   });
 }
@@ -6376,7 +6523,7 @@ function renderPanel(){
   const xf=`<h3>Turn & tilt 90°</h3><div class="acts"><button class="btn" data-a="r90">Turn (blue)</button><button class="btn" data-a="tx90">Tilt red</button><button class="btn" data-a="tz90">Tilt green</button></div><div class="acts"><button class="btn" data-a="dup">Duplicate</button><button class="btn" data-a="flipx">Flip red</button><button class="btn" data-a="flipz">Flip green</button></div>${inp('scl','Scale %','100')}`;
   if(wholeGroup){
     const nc=copiesOf(wholeGroup);
-    h+=`<h2>${wholeGroup.cid?'Component':'Group'}</h2><div class="row"><label for="gname">Name</label><input id="gname" value="${esc(wholeGroup.name)}"></div><!--TAG--><p class="muted">${list.length} objects${wholeGroup.cid?` · ${nc} linked cop${nc===1?'y':'ies'} · edit inside any copy to change them all`:''}</p>${sw('', 'obj')}${list.filter(isSolid).length>1?`<h3>Combine</h3><div class="acts"><button class="btn" data-a="union">Union</button><button class="btn" data-a="subtract">Subtract</button><button class="btn" data-a="intersect">Intersect</button></div>`:''}<div class="acts"><button class="btn" data-a="open">Edit inside</button>${wholeGroup.cid?'<button class="btn" data-a="unique">Make unique</button><button class="btn" data-a="ungroup">Explode</button>':'<button class="btn" data-a="comp">Make component</button><button class="btn" data-a="ungroup">Ungroup</button>'}<button class="btn" data-a="hide">Hide</button></div>${xf}<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
+    h+=`<h2>${wholeGroup.cid?'Component':'Group'}</h2><div class="row"><label for="gname">Name</label><input id="gname" value="${esc(wholeGroup.name)}"></div><!--TAG--><p class="muted">${list.length} objects${wholeGroup.cid?` · ${nc} linked cop${nc===1?'y':'ies'} · edit inside any copy to change them all`:''}</p>${sw('', 'obj')}${list.filter(isSolid).length>1?`<h3>Combine</h3><div class="acts"><button class="btn" data-a="union">Union</button><button class="btn" data-a="subtract">Subtract</button><button class="btn" data-a="intersect">Intersect</button></div>`:''}<div class="acts"><button class="btn" data-a="open">Edit inside</button>${wholeGroup.cid?'<button class="btn" data-a="unique">Make unique</button><button class="btn" data-a="ungroup">Explode</button>':'<button class="btn" data-a="comp">Make component</button><button class="btn" data-a="ungroup">Explode</button>'}<button class="btn" data-a="hide">Hide</button></div>${xf}<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
   } else if(list.length===1){
     const o=list[0], F=[];
     if(o.type==='box') F.push(['w','Width'],['d','Depth']);
@@ -6391,8 +6538,8 @@ function renderPanel(){
      +(o.type==='path'||o.type==='img'?'':sw(o.mat?'mat:'+o.mat:o.color,'obj')+`<div class="row"><label for="oc">Custom color</label><input type="color" id="oc" value="${o.color}"></div>`)
      +`<div class="acts">${o.type!=='path'&&o.type!=='img'&&!isGeo(o)?'<button class="btn" data-a="ungroup" title="Turn it into edges and faces you can edit one by one (Shift+G)">Explode</button>':''}${o.h<FLAT&&o.type!=='path'&&!isGeo(o)?'<button class="btn pri" data-a="push">Push/Pull</button>':''}${o.ed?'<button class="btn" data-a="noed">Remove edge</button>':''}${o.th?`<button class="btn" data-a="hand">${o.th.hand==='L'?'Left':'Right'}-hand ⇄</button><button class="btn" data-a="noth">Remove thread</button>`:''}<button class="btn" data-a="group">Make group</button><button class="btn" data-a="comp">Make component</button><button class="btn" data-a="hide">Hide</button></div>`+xf+`<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
   } else if(list.length>1){
-    const ns=list.filter(isSolid).length;
-    h+=`<h2>${list.length} objects</h2><!--TAG-->${ns>1?`<p class="muted">Union joins solids, Subtract cuts the others out of the first one you picked, Intersect keeps only the overlap.</p><div class="acts"><button class="btn pri" data-a="union">Union</button><button class="btn pri" data-a="subtract">Subtract</button><button class="btn pri" data-a="intersect">Intersect</button></div>`:''}${sw('', 'obj')}<div class="acts"><button class="btn" data-a="group">Make group</button><button class="btn" data-a="comp">Make component</button>${gids.length?'<button class="btn" data-a="ungroup">Ungroup</button>':''}<button class="btn" data-a="hide">Hide</button></div>${xf}<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
+    const ns=list.filter(solidLike).length;
+    h+=`<h2>${list.length} objects</h2><!--TAG-->${ns>1?`<p class="muted">Union joins solids, Subtract cuts the others out of the first one you picked, Intersect keeps only the overlap.</p><div class="acts"><button class="btn pri" data-a="union">Union</button><button class="btn pri" data-a="subtract">Subtract</button><button class="btn pri" data-a="intersect">Intersect</button></div>`:''}${sw('', 'obj')}<div class="acts"><button class="btn" data-a="group">Make group</button><button class="btn" data-a="comp">Make component</button>${gids.length?'<button class="btn" data-a="ungroup">Explode</button>':''}<button class="btn" data-a="hide">Hide</button></div>${xf}<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
   } else if(eselN()){
     h+=geoPanel();
   } else if(!h){
@@ -6606,7 +6753,8 @@ try{ const d=JSON.parse(localStorage.getItem(KEY)); if(d&&Array.isArray(d.objs))
 if(!restored) loadModel(sample());
 
 const dlg=$('#dlg'), io=$('#io');
-function exportGroup(){ const g=new THREE.Group(); for(const o of objs){ if(o.type==='path'||o.type==='img') continue; const gg=geomFor(o); boxUV(gg); const m=new THREE.Mesh(gg,makeMat(o,false)); m.position.copy(P(o)); m.quaternion.copy(Q(o)); m.name=nameOf(o); g.add(m);} g.updateMatrixWorld(true); return g; }
+function exportGroup(){ const g=new THREE.Group(); for(const o of objs){ if(o.type==='path'||o.type==='img'||hidden(o)) continue;
+  if(isGeo(o)){ for(const p of geoBuild(o).parts){ const m=new THREE.Mesh(p.geo.clone(),makeMat({type:'geo',color:p.c||o.color,mat:p.m||(p.c?null:o.mat)},false)); m.position.copy(P(o)); m.quaternion.copy(Q(o)); m.name=nameOf(o); g.add(m); } continue; } const gg=geomFor(o); boxUV(gg); const m=new THREE.Mesh(gg,makeMat(o,false)); m.position.copy(P(o)); m.quaternion.copy(Q(o)); m.name=nameOf(o); g.add(m);} g.updateMatrixWorld(true); return g; }
 function doExport(f){
   curFmt=f;
   document.querySelectorAll('#fmts button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.f===f));

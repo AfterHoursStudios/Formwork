@@ -5361,7 +5361,7 @@ const HINTS={
  arc:'Click the start, then the end, then move to bend it and click · Type a bulge + Enter · Mix with Line (L) in one shape; click the first point to close a face',
  rect:'Click two corners on the ground or any face, or drag · Type 3, 2 + Enter for an exact size',
  circle:'Click the center on the ground or any face, then the edge · Type a radius + Enter, or 3/16d for a diameter · Type 6s + Enter for 6 sides',
- push:'Click any flat face and move, then click (or drag) · Works on cut and joined solids too · Push a shape drawn on a solid into it to cut a window or hole',
+ push:'Click a face, move, then click (or drag) · Hover another face, edge or corner to stop level with it · Type a distance + Enter · Push a shape all the way through to cut a hole',
  offset:'Click a face or the end face of a solid, then move in or out · Type a distance + Enter · Push the new face in to hollow it',
  follow:'Click a flat profile face, then the path: a drawn path, a face, or a solid (its end edge) · Options in the panel',
  move:'Click an object, then where it goes · Arrow keys or chips lock an axis · Copy, then type x5 + Enter for an array',
@@ -5759,7 +5759,9 @@ function startPush(){
   if(isGeo(o)){
     if(!geoEditable(o)) return toast('Double-click the group to edit inside it, then push/pull its faces');
     const fid=h.object.userData.fid[h.faceIndex], F=o.b.F.get(fid); if(!F) return;
-    snapshot(); T={phase:1,dragStart:true,began:true,geo:true,id:o.id,fid,orig:o.b.clone(),axis:V3(...F.n).applyQuaternion(Q(o)).normalize(),anchor:h.point.clone(),s:0,copy:!!down?.ctrl};
+    snapshot(); T={phase:1,dragStart:true,began:true,geo:true,id:o.id,fid,orig:o.b.clone(),axis:V3(...F.n).applyQuaternion(Q(o)).normalize(),anchor:h.point.clone(),s:0,copy:!!down?.ctrl,faceV:new Set(F.loops.flat())};
+    // snap to any other point or edge, but not to the face being pushed or what it drags along
+    const st=T, gone=v=>v!=null&&(st.faceV.has(v)||!st.orig.V.has(v)); snapSkip=v=>v.id===st.id&&(gone(v.vid)||!!v.e&&(gone(v.e[0])||gone(v.e[1])));
     clearEsel(); setHover(null); return;
   }
   if(o.type==='img') return toast('Images are flat references. Draw over them, then push/pull your shapes.');
@@ -5779,12 +5781,20 @@ function startPush(){
   T={phase:1,dragStart:true,began:true,id:o.id,orig:clone(o),key,axis,anchor:h.point.clone(),s:0};
   setHover(null);
 }
+/* the face under the cursor, when it is parallel to the face being pushed: push/pull stops level with it */
+function pushFaceSnap(){
+  for(const h of ray.intersectObjects(meshes,false)){ if(secOn()&&h.point.y>secPlane.constant+1e-6) continue; const o=objById(h.object.userData.id); if(!o) continue;
+    if(o.id===T.id){ if(!T.geo) continue; const fid=h.object.userData.fid?.[h.faceIndex], F=o.b.F.get(fid); if(fid===T.fid||!T.orig.F.has(fid)||F&&F.loops.some(l=>l.some(v=>T.faceV.has(v)))) continue; }
+    const n=h.face.normal.clone().transformDirection(h.object.matrixWorld).normalize(); if(Math.abs(n.dot(T.axis))<0.995) return null;
+    return {p:h.point.clone(),k:'On face'}; }
+  return null;
+}
 function updPush(){
-  const sv=snapVert(new Set([T.id]));
+  const sv=snapVert(T.geo?null:new Set([T.id]))||pushFaceSnap();
   let s=sv?sv.p.clone().sub(T.anchor).dot(T.axis):rayLineParam(T.anchor,T.axis);
   if(s===null) return; if(!sv) s=gs(s);
   T.s=s; showSnap(sv);
-  if(T.geo){ geoPush(T,s); rebuild(false,false); setV(fmt(Math.abs(s))); showTip(sv?'Match '+sv.k.toLowerCase():null); clearPreview(); pLine([T.anchor,T.anchor.clone().addScaledVector(T.axis,s)],0x1f6bff,true); return; }
+  if(T.geo){ geoPush(T,s); rebuild(false,false); setV(fmt(Math.abs(s))); showTip(sv?(sv.k==='On face'?'Level with face':'Level with '+sv.k.toLowerCase()):null); clearPreview(); const tip=T.anchor.clone().addScaledVector(T.axis,s); pLine([T.anchor,tip],0x1f6bff,true); if(sv) pLine([sv.p,tip],0xd4a017,true); return; }
   if(T.mesh){
     clearPreview(); setV(fmt(Math.abs(s))); showTip(sv?'Match '+sv.k.toLowerCase():s<0?'Push in (removes material)':'Pull out (adds material)');
     if(Math.abs(s)>1e-6){ const g=prismGeomFor(T.R,s), col=s<0?0xd23b2e:0x1f6bff;
@@ -5794,14 +5804,14 @@ function updPush(){
   }
   applyPush(T,s); rebuild(false,false);
   const host=T.orig.host&&objById(T.orig.host), cutting=host&&T.orig.h<FLAT&&s<0;
-  setV(fmt(Math.abs(s))); showTip(sv?'Match '+sv.k.toLowerCase():cutting?'Cut into '+nameOf(host):null);
+  setV(fmt(Math.abs(s))); showTip(sv?(sv.k==='On face'?'Level with face':'Level with '+sv.k.toLowerCase()):cutting?'Cut into '+nameOf(host):null);
   clearPreview(); pLine([T.anchor,T.anchor.clone().addScaledVector(T.axis,s)],cutting?0xd23b2e:0x1f6bff,true);
 }
 function finishPush(){ updPush(); commitPush(); }
 function geoPush(st,s){ const o=objById(st.id); o.b=st.orig.clone(); if(Math.abs(s)>1e-9) o.b.pushPull(st.fid,s,{copy:st.copy}); o.b.rev++; }
 function commitPush(){
   if(Math.abs(T.s)<1e-6) return cancelTool();
-  if(T.geo){ geoPush(T,T.s); lastOp={k:'push',geo:true,id:T.id,fid:T.fid,orig:T.orig,copy:T.copy,sign:T.s<0?-1:1}; T={phase:0}; clearPreview(); showSnap(null); showTip(null); return rebuild(); }
+  if(T.geo){ geoPush(T,T.s); lastOp={k:'push',geo:true,id:T.id,fid:T.fid,orig:T.orig,copy:T.copy,sign:T.s<0?-1:1}; T={phase:0}; snapSkip=null; clearPreview(); showSnap(null); showTip(null); return rebuild(); }
   if(T.mesh){
     const st=T, o=objById(st.id); T={phase:0}; clearPreview(); showSnap(null); showTip(null);
     busy(async()=>{

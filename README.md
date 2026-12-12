@@ -43,3 +43,7 @@ python3 -m http.server 8000
 ## Deploy on Cloudflare Pages
 
 Connect this repository in Cloudflare Pages with **no build command** and **build output directory `/`**. Every push to `main` then deploys automatically.
+
+## Loose geometry engine (in progress)
+
+`src/brep.js` holds the SketchUp-style geometry engine: a shared web of vertices, edges and faces with holes. Lines that close a flat loop make a face, a line across a face splits it, and deleting an edge removes the faces that use it (flat neighbours merge back into one). `python3 build-brep.py` copies it into `index.html`; `node tests/brep.test.mjs` runs its tests (needs `three` in `node_modules`).

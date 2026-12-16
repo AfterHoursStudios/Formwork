@@ -5350,6 +5350,7 @@ const I={
  rect:'<rect x="4" y="6" width="16" height="12"/>',
  circle:'<circle cx="12" cy="12" r="8"/>',
  polygon:'<path d="M12 3l8 5v8l-8 5-8-5V8z"/>',
+ text3d:'<path d="M4 6h12M10 6v13"/><path d="M16 6l4-2M10 19l4-2M16 6v11"/>',
  pan:'<path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>',
  zoom:'<circle cx="10" cy="10" r="6"/><path d="M14.5 14.5L20 20M10 7v6M7 10h6"/>',
  zoomwin:'<circle cx="11" cy="11" r="5"/><path d="M15 15l5 5"/><path d="M3 3h4M3 3v4M21 3h-4M21 3v4" />',
@@ -5380,7 +5381,7 @@ const I={
 };
 const EYE='<svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
 const EYEOFF='<svg viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 6.1A10 10 0 0 1 12 6c6 0 10 6 10 6a17 17 0 0 1-3 3.6M6.5 7.6A17 17 0 0 0 2 12s4 7 10 7a9.6 9.6 0 0 0 4.5-1.1"/></svg>';
-const TOOLS=[['select','Select','Space'],['line','Line','L'],['arc','Arc','A'],['rect','Rectangle','R'],['circle','Circle','C'],['polygon','Polygon',''],['rrect','Rotated rect',''],['pie','Pie',''],['freehand','Freehand',''],['push','Push/Pull','P'],['offset','Offset','F'],['follow','Follow Me','W'],['move','Move','M'],['rotate','Rotate','Q'],['scale','Scale','S'],['chamfer','Chamfer','K'],['thread','Thread','J'],['paint','Paint','B'],['tape','Tape','T'],['protractor','Protractor',''],['dim','Dimension','D'],['text','Text','N'],['erase','Eraser','E'],['orbit','Orbit','O'],['pan','Pan',''],['zoom','Zoom','Z'],['zoomwin','Zoom window',''],['look','Look around',''],['walk','Walk','']];
+const TOOLS=[['select','Select','Space'],['line','Line','L'],['arc','Arc','A'],['rect','Rectangle','R'],['circle','Circle','C'],['polygon','Polygon',''],['rrect','Rotated rect',''],['pie','Pie',''],['freehand','Freehand',''],['push','Push/Pull','P'],['offset','Offset','F'],['follow','Follow Me','W'],['move','Move','M'],['rotate','Rotate','Q'],['scale','Scale','S'],['chamfer','Chamfer','K'],['thread','Thread','J'],['paint','Paint','B'],['tape','Tape','T'],['protractor','Protractor',''],['dim','Dimension','D'],['text','Text','N'],['text3d','3D Text',''],['erase','Eraser','E'],['orbit','Orbit','O'],['pan','Pan',''],['zoom','Zoom','Z'],['zoomwin','Zoom window',''],['look','Look around',''],['walk','Walk','']];
 const ACTS=[['undo','Undo','Ctrl+Z'],['redo','Redo','Ctrl+Y'],['group','Group','G'],['del','Delete','Del']];
 $('#tools').innerHTML=TOOLS.map(([id,l,k])=>`<button class="tb" data-t="${id}" aria-pressed="false" title="${l}${k?' ('+k+')':''}"><svg viewBox="0 0 24 24">${I[id]}</svg>${l}</button>`).join('')
  +'<span class="sep"></span>'+ACTS.map(([id,l,k])=>`<button class="tb" data-a="${id}" title="${l} (${k})"><svg viewBox="0 0 24 24">${I[id]}</svg>${l}</button>`).join('');
@@ -5398,6 +5399,7 @@ const HINTS={
  zoomwin:'Drag a box around the area to zoom to',
  look:'Drag to turn your head and look around from where you stand',
  walk:'Hold the button: move the mouse up to walk forward, down to back up, left or right to turn',
+ text3d:'Set the text in the panel, then click on the ground or a face to place it',
  freehand:'Hold the mouse button down and draw · Let go near the start to make a closed face',
  circle:'Click the center on the ground or any face, then the edge · Type a radius + Enter, or 3/16d for a diameter · Type 6s + Enter for 6 sides',
  push:'Click a face, move, then click (or drag) · Hover another face, edge or corner to stop level with it · Type a distance + Enter · Push a shape all the way through to cut a hole',
@@ -5417,7 +5419,7 @@ const HINTS={
 };
 const VL={protractor:'Angle',polygon:'Radius',rrect:'Length / width',pie:'Radius / angle',freehand:'',line:'Length',arc:'Bulge',rect:'Dimensions',circle:'Radius (or d…)',push:'Distance',offset:'Distance',move:'Distance',rotate:'Angle',scale:'Scale',tape:'Length',dim:'Offset'};
 let tool='select', T={phase:0}, axisLock='', copyMode=false;
-const opts={polyN:6,ths:'mc',thz:14,thset:true,tapeLeave:'auto',showGuides:true,paint:'#c9b79c',fside:'out',falign:'above',chk:'ch',chs:0.05,che:'all',chm:'obj',thp:0.1,thd:0.06,thh:'R'};
+const opts={t3:{txt:'Formwork',font:'helvetiker_regular',size:0.5,depth:0.1,fill:true},polyN:6,ths:'mc',thz:14,thset:true,tapeLeave:'auto',showGuides:true,paint:'#c9b79c',fside:'out',falign:'above',chk:'ch',chs:0.05,che:'all',chm:'obj',thp:0.1,thd:0.06,thh:'R'};
 
 function setTool(t){
   const keep=T.pts&&['line','arc'].includes(tool)&&['line','arc'].includes(t); if(keep){ delete T.ae; clearPreview(); } else cancelTool(); tool=t; lastOp=null; setHover(null);
@@ -5520,6 +5522,7 @@ function onDown(){
     case 'rect':case 'circle':case 'polygon': T.phase?finishShape():startShape(); break;
     case 'rrect': rrClick(); break;
     case 'pie': pieClick(); break;
+    case 'text3d': text3dClick(); break;
     case 'protractor': protClick(); break;
     case 'freehand': fhDown(); break;
     case 'line': lineClick(); break;
@@ -5555,6 +5558,7 @@ function onMove(){
     case 'rect':case 'circle':case 'polygon': T.phase?updShape():showSnap(pointOnPlane(drawPlane())?.snap); break;
     case 'rrect': rrMove(); break;
     case 'pie': pieMove(); break;
+    case 'text3d': showSnap(pointOnPlane(drawPlane())?.snap); break;
     case 'protractor': protMove(); break;
     case 'freehand': fhMove(); break;
     case 'line': updLine(); break;
@@ -5755,6 +5759,22 @@ function protMove(){
   setV(Math.abs(a*180/PI).toFixed(1)+'°'); showTip(Math.abs(a*180/PI).toFixed(1)+'°');
 }
 function protFinish(){ const d=protDir(T.ang||0), c=T.c; T={phase:0}; clearPreview(); showTip(null); addGuide({t:'line',p:c.toArray().map(r5),d:d.toArray().map(r5)}); toast('Angled guide line placed'); }
+
+/* 3D Text: letters from a font, flat or extruded, placed on the ground or a face as a group */
+const fontCache={};
+async function loadFont(name){ if(fontCache[name]) return fontCache[name]; const {FontLoader}=await import('three/addons/loaders/FontLoader.js'); const f=await new FontLoader().loadAsync('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/fonts/'+name+'.typeface.json'); return fontCache[name]=f; }
+function readT3(){ const t=opts.t3, q=id=>document.getElementById(id); if(q('t3txt')){ t.txt=q('t3txt').value; t.font=q('t3font').value; const sz=parseLen(q('t3size').value), dp=parseLen(q('t3depth').value); if(isFinite(sz)&&sz>MIN) t.size=sz; if(isFinite(dp)&&dp>=0) t.depth=dp; t.fill=q('t3fill').checked; } return t; }
+async function text3dClick(){
+  const D=drawPlane(), r=pointOnPlane(D); if(!r) return; const t=readT3(); if(!t.txt.trim()) return toast('Type some text in the panel first');
+  let font; try{ toast('Loading font…'); font=await loadFont(t.font); }catch(e){ return toast('Couldn’t load the font. Check your connection and try again.'); }
+  const shapes=font.generateShapes(t.txt,t.size);
+  let g; if(t.fill&&t.depth>MIN) g=new THREE.ExtrudeGeometry(shapes,{depth:t.depth,bevelEnabled:false,curveSegments:4}); else g=new THREE.ShapeGeometry(shapes,4);
+  g.computeBoundingBox(); const bb=g.boundingBox; g.translate(-bb.min.x,-bb.min.y,0);
+  const u=D.u.clone(), n=D.n.clone(), v=n.clone().cross(u).normalize(), M=new THREE.Matrix4().makeBasis(u,v,n).setPosition(r.p); g.applyMatrix4(M);
+  let nb; if(t.fill) nb=Brep.fromTriangles(geoArr(g)); else { nb=new Brep(); for(const sh of shapes){ for(const path of [sh,...sh.holes]){ const pts=path.getPoints(4); if(pts.length>1&&pts[0].distanceTo(pts.at(-1))<1e-9) pts.pop(); nb.addLoop(pts.map(p=>{ const w=V3(p.x-bb.min.x,p.y-bb.min.y,0).applyMatrix4(M); return [w.x,w.y,w.z]; })); } } nb.deleteFaces([...nb.F.keys()]); }
+  g.dispose(); snapshot(); const gid=nextGid++; groups.push({id:gid,name:'Text “'+t.txt.slice(0,24)+'”'});
+  const o={id:nextId++,type:'geo',x:0,y:0,z:0,h:0,q:[0,0,0,1],color:DEF,b:nb,gid}; if(openGroup) delete o.gid; objs.push(o); sel=new Set([o.id]); clearEsel(); rebuild(); toast('3D text placed. Use Move to position it.');
+}
 
 /* change the shape just drawn (typed size or sides) */
 function redoShape(vals,seg){ if(lastOp.u!==undoStack.length) return toast('Draw a new shape to type its size'); setState(undoStack.pop()); const [p0,p1,D]=lastOp.args; createShape(p0,p1,D,vals,seg||lastOp.seg); }
@@ -6805,6 +6825,12 @@ function measureLine(list){
   return `<p class="muted" style="color:var(--ink)">${items.length>1?'Total · ':''}${parts.join(' · ')}</p>`;
 }
 function toolPanel(){
+  if(tool==='text3d'){ const t=opts.t3; return `<h2>3D Text</h2><p class="muted">Set the text, then click on the ground or a face to place it. It comes in as a group you can move, scale or explode.</p>
+  <div class="row"><label for="t3txt">Text</label><textarea id="t3txt" rows="2" style="width:100%;font:inherit;box-sizing:border-box">${esc(t.txt)}</textarea></div>
+  <div class="row"><label for="t3font">Font</label><select id="t3font">${[['helvetiker_regular','Sans'],['helvetiker_bold','Sans bold'],['optimer_regular','Rounded'],['optimer_bold','Rounded bold'],['gentilis_regular','Serif'],['gentilis_bold','Serif bold']].map(([v,l])=>`<option value="${v}" ${v===t.font?'selected':''}>${l}</option>`).join('')}</select></div>
+  <div class="row"><label for="t3size">Letter height</label><input id="t3size" value="${num(t.size)}"></div>
+  <div class="row"><label for="t3depth">Extruded</label><input id="t3depth" value="${num(t.depth)}" title="0 for flat letters"></div>
+  <label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="t3fill" ${t.fill?'checked':''}> Filled (off gives outlines only)</label>`; }
   if(tool==='paint') return `<h2>Paint bucket</h2><p class="muted">Pick a color or a material, then click objects.</p>${sw(opts.paint,'paint')}<div class="row"><label for="pc">Custom</label><input type="color" id="pc" value="${opts.paint.startsWith('#')?opts.paint:'#c9b79c'}"></div>`;
   if(tool==='follow') return `<h2>Follow Me</h2><p class="muted">Draw the profile as a flat face, on the ground or on a wall facing you: its left edge sits on the path, right points outward, up is height. ${T.prof?'<b>Profile chosen</b> · now click the path.':'Click the profile first.'}</p><h3>Profile goes</h3>${segc('fside',[['out','Outside path'],['in','Inside path']])}<h3>Profile sits</h3>${segc('falign',[['above','On top of path'],['below','Hangs below path']])}`;
   if(tool==='chamfer') return `<h2>Chamfer & round</h2>${segc('chk',[['ch','Chamfer'],['rd','Round']])}${inp('o_chs',opts.chk==='rd'?'Radius':'Size',num(opts.chs),'data-optn="chs"')}<h3>Apply to</h3>${segc('chm',[['obj','Whole object'],['edge','One edge']])}${opts.chm==='obj'?`<h3>Edges</h3>${segc('che',[['v','Side edges'],['tb','Both ends'],['all','All']])}<p class="muted">Click a box, cylinder or pulled shape. Applying again replaces the old edge. Cut or joined solids always use one edge at a time.</p>`:'<p class="muted">Hover an edge until it lights up orange, then click. Works on any solid, including cut and joined ones. Inside corners get filled, and round rims (hole edges, cylinder tops, the base of a post) are done all the way round in one click.</p>'}`;

@@ -5332,6 +5332,7 @@ const I={
  rect:'<rect x="4" y="6" width="16" height="12"/>',
  circle:'<circle cx="12" cy="12" r="8"/>',
  polygon:'<path d="M12 3l8 5v8l-8 5-8-5V8z"/>',
+ protractor:'<path d="M3 18a9 9 0 0 1 18 0z"/><path d="M12 18l5-6"/>',
  rrect:'<path d="M4 14l7-10 9 6-7 10z"/>',
  pie:'<path d="M12 12V3a9 9 0 0 1 8.5 12z"/><path d="M12 12L4 17"/>',
  freehand:'<path d="M3 17c3-6 5 4 8-2s5-8 10-4"/>',
@@ -5356,7 +5357,7 @@ const I={
 };
 const EYE='<svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
 const EYEOFF='<svg viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 6.1A10 10 0 0 1 12 6c6 0 10 6 10 6a17 17 0 0 1-3 3.6M6.5 7.6A17 17 0 0 0 2 12s4 7 10 7a9.6 9.6 0 0 0 4.5-1.1"/></svg>';
-const TOOLS=[['select','Select','Space'],['line','Line','L'],['arc','Arc','A'],['rect','Rectangle','R'],['circle','Circle','C'],['polygon','Polygon',''],['rrect','Rotated rect',''],['pie','Pie',''],['freehand','Freehand',''],['push','Push/Pull','P'],['offset','Offset','F'],['follow','Follow Me','W'],['move','Move','M'],['rotate','Rotate','Q'],['scale','Scale','S'],['chamfer','Chamfer','K'],['thread','Thread','J'],['paint','Paint','B'],['tape','Tape','T'],['dim','Dimension','D'],['text','Text','N'],['erase','Eraser','E'],['orbit','Orbit','O']];
+const TOOLS=[['select','Select','Space'],['line','Line','L'],['arc','Arc','A'],['rect','Rectangle','R'],['circle','Circle','C'],['polygon','Polygon',''],['rrect','Rotated rect',''],['pie','Pie',''],['freehand','Freehand',''],['push','Push/Pull','P'],['offset','Offset','F'],['follow','Follow Me','W'],['move','Move','M'],['rotate','Rotate','Q'],['scale','Scale','S'],['chamfer','Chamfer','K'],['thread','Thread','J'],['paint','Paint','B'],['tape','Tape','T'],['protractor','Protractor',''],['dim','Dimension','D'],['text','Text','N'],['erase','Eraser','E'],['orbit','Orbit','O']];
 const ACTS=[['undo','Undo','Ctrl+Z'],['redo','Redo','Ctrl+Y'],['group','Group','G'],['del','Delete','Del']];
 $('#tools').innerHTML=TOOLS.map(([id,l,k])=>`<button class="tb" data-t="${id}" aria-pressed="false" title="${l}${k?' ('+k+')':''}"><svg viewBox="0 0 24 24">${I[id]}</svg>${l}</button>`).join('')
  +'<span class="sep"></span>'+ACTS.map(([id,l,k])=>`<button class="tb" data-a="${id}" title="${l} (${k})"><svg viewBox="0 0 24 24">${I[id]}</svg>${l}</button>`).join('');
@@ -5368,6 +5369,7 @@ const HINTS={
  polygon:'Click the center, then a corner · Type the radius + Enter · Type 8s + Enter for 8 sides',
  rrect:'Click two corners along one side (at any angle), then move out and click to set the width · Type lengths + Enter',
  pie:'Click the center, then the start of the arc, then click how far round it goes (snaps every 15°) · Type a radius, then an angle in degrees',
+ protractor:'Click a center, then click along a base line, then turn and click to leave an angled guide (snaps every 15°) · Type an angle or a slope like 1:2',
  freehand:'Hold the mouse button down and draw · Let go near the start to make a closed face',
  circle:'Click the center on the ground or any face, then the edge · Type a radius + Enter, or 3/16d for a diameter · Type 6s + Enter for 6 sides',
  push:'Click a face, move, then click (or drag) · Hover another face, edge or corner to stop level with it · Type a distance + Enter · Push a shape all the way through to cut a hole',
@@ -5385,7 +5387,7 @@ const HINTS={
  erase:'Click objects to delete them · With a mouse, drag across several',
  orbit:'Drag to orbit · Right-drag or two fingers to pan · Scroll or pinch to zoom'
 };
-const VL={polygon:'Radius',rrect:'Length / width',pie:'Radius / angle',freehand:'',line:'Length',arc:'Bulge',rect:'Dimensions',circle:'Radius (or d…)',push:'Distance',offset:'Distance',move:'Distance',rotate:'Angle',scale:'Scale',tape:'Length',dim:'Offset'};
+const VL={protractor:'Angle',polygon:'Radius',rrect:'Length / width',pie:'Radius / angle',freehand:'',line:'Length',arc:'Bulge',rect:'Dimensions',circle:'Radius (or d…)',push:'Distance',offset:'Distance',move:'Distance',rotate:'Angle',scale:'Scale',tape:'Length',dim:'Offset'};
 let tool='select', T={phase:0}, axisLock='', copyMode=false;
 const opts={polyN:6,ths:'mc',thz:14,thset:true,tapeLeave:'auto',showGuides:true,paint:'#c9b79c',fside:'out',falign:'above',chk:'ch',chs:0.05,che:'all',chm:'obj',thp:0.1,thd:0.06,thh:'R'};
 
@@ -5487,6 +5489,7 @@ function onDown(){
     case 'rect':case 'circle':case 'polygon': T.phase?finishShape():startShape(); break;
     case 'rrect': rrClick(); break;
     case 'pie': pieClick(); break;
+    case 'protractor': protClick(); break;
     case 'freehand': fhDown(); break;
     case 'line': lineClick(); break;
     case 'arc': arcClick(); break;
@@ -5518,6 +5521,7 @@ function onMove(){
     case 'rect':case 'circle':case 'polygon': T.phase?updShape():showSnap(pointOnPlane(drawPlane())?.snap); break;
     case 'rrect': rrMove(); break;
     case 'pie': pieMove(); break;
+    case 'protractor': protMove(); break;
     case 'freehand': fhMove(); break;
     case 'line': updLine(); break;
     case 'arc': updArc(); break;
@@ -5699,6 +5703,24 @@ function fhUp(){ const {pts,D}=T, closed=Math.hypot(mx-T.sx,my-T.sy)<14&&pts.len
   if(closed) pts.pop();
   geoEdit((b,L)=>{ const cv=b.cv++; b.C[cv]={arc:1}; return closed?b.addLoop(pts.map(L),{cv}):b.addPath(pts.map(L),{cv}); },D);
   hint(closed?'Closed shape made into a face. Press P to pull it.':'Freehand line drawn. Finish where you started to make a face.'); }
+
+/* Protractor: click a center, click along a base line, then turn to an angle (snaps every 15°): leaves an angled guide line */
+function protClick(){
+  if(!T.phase){ const D=drawPlane(), r=pointOnPlane(D); if(!r) return; T={phase:1,D,c:r.p.clone()}; return; }
+  if(T.phase===1){ const r=pointOnPlane(T.D); if(!r||r.p.distanceTo(T.c)<MIN) return; const b=r.p.clone().sub(T.c); T.base=b.normalize(); T.R=Math.max(r.p.distanceTo(T.c),0.3); T.ang=0; T.phase=2; return; }
+  protFinish();
+}
+function protDir(a){ const D=T.D, b=T.base, w=D.n.clone().cross(b).normalize(); return b.clone().multiplyScalar(Math.cos(a)).addScaledVector(w,Math.sin(a)); }
+function protMove(){
+  const D=T.phase?T.D:drawPlane(), r=pointOnPlane(D); showSnap(r&&r.snap); if(!r||!T.phase) return; clearPreview();
+  const ring=[]; for(let i=0;i<=48;i++){ const a=i/48*2*PI; ring.push(lift(D,T.c.clone().addScaledVector(D.u,Math.cos(a)*(T.R||0.3)).addScaledVector(D.w,Math.sin(a)*(T.R||0.3)))); } pLine(ring,0x6b2fb3,true);
+  if(T.phase===1){ pLine([lift(D,T.c),lift(D,r.p)],0x6b2fb3); return showTip('Base line'); }
+  const v=r.p.clone().sub(T.c), w=D.n.clone().cross(T.base).normalize(); let a=Math.atan2(v.dot(w),v.dot(T.base)), deg=a*180/PI;
+  if(Math.abs(deg-Math.round(deg/15)*15)<2.5) a=Math.round(deg/15)*15*PI/180; T.ang=a;
+  pLine([lift(D,T.c),lift(D,T.c.clone().addScaledVector(T.base,T.R))],0x6b2fb3); const d=protDir(a); pLine([lift(D,T.c.clone().addScaledVector(d,-50)),lift(D,T.c.clone().addScaledVector(d,50))],0xd97706,true);
+  setV(Math.abs(a*180/PI).toFixed(1)+'°'); showTip(Math.abs(a*180/PI).toFixed(1)+'°');
+}
+function protFinish(){ const d=protDir(T.ang||0), c=T.c; T={phase:0}; clearPreview(); showTip(null); addGuide({t:'line',p:c.toArray().map(r5),d:d.toArray().map(r5)}); toast('Angled guide line placed'); }
 
 /* change the shape just drawn (typed size or sides) */
 function redoShape(vals,seg){ if(lastOp.u!==undoStack.length) return toast('Draw a new shape to type its size'); setState(undoStack.pop()); const [p0,p1,D]=lastOp.args; createShape(p0,p1,D,vals,seg||lastOp.seg); }
@@ -6634,6 +6656,7 @@ function applyVCB(str){
   const arr=str.match(/^(?:[x*]\s*(\d+)|(\d+)\s*x)$/i), div=str.match(/^\/\s*(\d+)$/);
   if(tool==='move'&&(arr||div)) return makeArray(+(arr?(arr[1]||arr[2]):div[1]),!!div);
   if(tool==='polygon'&&/^\d+\s*s$/i.test(str)){ const n=Math.max(3,Math.min(96,parseInt(str))); opts.polyN=n; if(T.phase){T.seg=n;toast(n+' sides');} else if(lastOp?.k==='polygon'&&lastOp.geo) redoShape(null,n); else toast('Next polygon: '+n+' sides'); return; }
+  if(tool==='protractor'){ const m=str.match(/^\s*(-?\d*\.?\d+)\s*:\s*(\d*\.?\d+)\s*$/), deg=m?Math.atan2(+m[1],+m[2])*180/PI:parseFloat(str); if(!isFinite(deg)) return toast('Type an angle in degrees, or a slope like 1:2'); if(T.phase!==2) return toast('Click the center and a base line first'); T.ang=(T.ang<0?-1:1)*Math.abs(deg)*PI/180; return protFinish(); }
   if(tool==='rrect'||tool==='pie'){ const v=tool==='pie'&&T.phase===2?parseFloat(str):parseLen(str); if(!isFinite(v)) return toast('Couldn’t read that value'); return tool==='rrect'?rrTyped(Math.abs(v)):pieTyped(v); }
   if(tool==='circle'&&/^\d+\s*s$/i.test(str)){ const n=Math.max(3,Math.min(96,parseInt(str))); if(T.phase){T.seg=n;toast(n+' sides');} else if(lastOp?.k==='circle'&&lastOp.geo){ redoShape(null,n); } else if(lastOp?.k==='circle'){ const o=objById(lastOp.id); if(o){snapshot();o.seg=n;rebuild();} } else { T.seg=n; toast('Next circle: '+n+' sides'); } return; }
   if(tool==='dim'){ const v=parseLen(str); if(!isFinite(v)) return toast('Type the offset as a distance'); if(T.dB){ const d=(T.off&&T.off.lengthSq()>1e-12?T.off.clone().normalize():dimPerp(T.dA,T.dB)).multiplyScalar(Math.abs(v)); T.off=d; return commitDim(); } return toast('Click the two points to measure first'); }

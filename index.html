@@ -4862,6 +4862,7 @@ function axisLine(dir,color){
   b.computeLineDistances(); scene.add(a,b); axesObjs.push(a,b);
 }
 axisLine(V3(1,0,0),0xd23b2e); axisLine(V3(0,0,-1),0x2e9a3e); axisLine(V3(0,1,0),0x2e5fd2);
+const axesG=new THREE.Group(); scene.add(axesG); axesObjs.forEach(a=>{ scene.remove(a); axesG.add(a); });
 const AX={x:V3(1,0,0),z:V3(0,0,-1),y:V3(0,1,0)};
 const AXC={x:0xd23b2e,z:0x2e9a3e,y:0x2e5fd2};
 const AXN={x:'red',z:'green',y:'blue'};
@@ -5285,7 +5286,7 @@ function snapVert(ex){
 const gs=v=>gsnap.checked?Math.round(v/UNITS[unit].step)*UNITS[unit].step:v;
 // a drawing plane: origin o, normal n, in-plane axes u (local X) and w (local Z), orientation q
 function makeDP(point,n,host){
-  n=n.clone().normalize(); const u=Math.abs(n.y)>0.99?V3(1,0,0):V3(0,1,0).cross(n).normalize(), w=u.clone().cross(n);
+  n=n.clone().normalize(); let u=Math.abs(n.dot(AX.y))>0.99?AX.x.clone().addScaledVector(n,-AX.x.dot(n)).normalize():AX.y.clone().cross(n).normalize(); if(u.lengthSq()<0.5) u=Math.abs(n.y)>0.99?V3(1,0,0):V3(0,1,0).cross(n).normalize(); const w=u.clone().cross(n);
   return {o:point.clone(),n,u,w,q:new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(u,n,w)),host};
 }
 const GROUND=()=>makeDP(V3(),YL,null);
@@ -5350,6 +5351,7 @@ const I={
  rect:'<rect x="4" y="6" width="16" height="12"/>',
  circle:'<circle cx="12" cy="12" r="8"/>',
  polygon:'<path d="M12 3l8 5v8l-8 5-8-5V8z"/>',
+ axes:'<path d="M5 19V4M5 19h15M5 19l9-7"/>',
  text3d:'<path d="M4 6h12M10 6v13"/><path d="M16 6l4-2M10 19l4-2M16 6v11"/>',
  pan:'<path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>',
  zoom:'<circle cx="10" cy="10" r="6"/><path d="M14.5 14.5L20 20M10 7v6M7 10h6"/>',
@@ -5381,7 +5383,7 @@ const I={
 };
 const EYE='<svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
 const EYEOFF='<svg viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 6.1A10 10 0 0 1 12 6c6 0 10 6 10 6a17 17 0 0 1-3 3.6M6.5 7.6A17 17 0 0 0 2 12s4 7 10 7a9.6 9.6 0 0 0 4.5-1.1"/></svg>';
-const TOOLS=[['select','Select','Space'],['line','Line','L'],['arc','Arc','A'],['rect','Rectangle','R'],['circle','Circle','C'],['polygon','Polygon',''],['rrect','Rotated rect',''],['pie','Pie',''],['freehand','Freehand',''],['push','Push/Pull','P'],['offset','Offset','F'],['follow','Follow Me','W'],['move','Move','M'],['rotate','Rotate','Q'],['scale','Scale','S'],['chamfer','Chamfer','K'],['thread','Thread','J'],['paint','Paint','B'],['tape','Tape','T'],['protractor','Protractor',''],['dim','Dimension','D'],['text','Text','N'],['text3d','3D Text',''],['erase','Eraser','E'],['orbit','Orbit','O'],['pan','Pan',''],['zoom','Zoom','Z'],['zoomwin','Zoom window',''],['look','Look around',''],['walk','Walk','']];
+const TOOLS=[['select','Select','Space'],['line','Line','L'],['arc','Arc','A'],['rect','Rectangle','R'],['circle','Circle','C'],['polygon','Polygon',''],['rrect','Rotated rect',''],['pie','Pie',''],['freehand','Freehand',''],['push','Push/Pull','P'],['offset','Offset','F'],['follow','Follow Me','W'],['move','Move','M'],['rotate','Rotate','Q'],['scale','Scale','S'],['chamfer','Chamfer','K'],['thread','Thread','J'],['paint','Paint','B'],['tape','Tape','T'],['axes','Axes',''],['protractor','Protractor',''],['dim','Dimension','D'],['text','Text','N'],['text3d','3D Text',''],['erase','Eraser','E'],['orbit','Orbit','O'],['pan','Pan',''],['zoom','Zoom','Z'],['zoomwin','Zoom window',''],['look','Look around',''],['walk','Walk','']];
 const ACTS=[['undo','Undo','Ctrl+Z'],['redo','Redo','Ctrl+Y'],['group','Group','G'],['del','Delete','Del']];
 $('#tools').innerHTML=TOOLS.map(([id,l,k])=>`<button class="tb" data-t="${id}" aria-pressed="false" title="${l}${k?' ('+k+')':''}"><svg viewBox="0 0 24 24">${I[id]}</svg>${l}</button>`).join('')
  +'<span class="sep"></span>'+ACTS.map(([id,l,k])=>`<button class="tb" data-a="${id}" title="${l} (${k})"><svg viewBox="0 0 24 24">${I[id]}</svg>${l}</button>`).join('');
@@ -5400,6 +5402,7 @@ const HINTS={
  look:'Drag to turn your head and look around from where you stand',
  walk:'Hold the button: move the mouse up to walk forward, down to back up, left or right to turn',
  text3d:'Set the text in the panel, then click on the ground or a face to place it',
+ axes:'Click the new origin, then along the red direction, then on the green side · Right-click › Reset axes to put them back',
  freehand:'Hold the mouse button down and draw · Let go near the start to make a closed face',
  circle:'Click the center on the ground or any face, then the edge · Type a radius + Enter, or 3/16d for a diameter · Type 6s + Enter for 6 sides',
  push:'Click a face, move, then click (or drag) · Hover another face, edge or corner to stop level with it · Type a distance + Enter · Push a shape all the way through to cut a hole',
@@ -5499,7 +5502,7 @@ function openCtx(x,y){
     if(objsSel.length>1&&!grp) items.push(['group','Make group']);
     items.push(['flipx','Flip along red'],['flipz','Flip along green'],['flipy','Flip along blue'],['hide','Hide'],['-'],['del','Erase']); }
   if(openGroup) items.push(['-'],['closegrp','Close group']);
-  items.push(['-'],['showall','Unhide all']);
+  items.push(['-'],['showall','Unhide all']); if(axesS) items.push(['resetaxes','Reset axes']);
   while(items[0]?.[0]==='-') items.shift();
   ctxEl=document.createElement('div'); ctxEl.className='ctx';
   ctxEl.style.cssText=`position:fixed;left:${x}px;top:${y}px;z-index:60;background:#fff;border:1px solid #d5d9de;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.18);padding:4px;min-width:190px;font:13px/1.2 system-ui,sans-serif`;
@@ -5522,6 +5525,7 @@ function onDown(){
     case 'rect':case 'circle':case 'polygon': T.phase?finishShape():startShape(); break;
     case 'rrect': rrClick(); break;
     case 'pie': pieClick(); break;
+    case 'axes': axesClick(); break;
     case 'text3d': text3dClick(); break;
     case 'protractor': protClick(); break;
     case 'freehand': fhDown(); break;
@@ -5558,6 +5562,7 @@ function onMove(){
     case 'rect':case 'circle':case 'polygon': T.phase?updShape():showSnap(pointOnPlane(drawPlane())?.snap); break;
     case 'rrect': rrMove(); break;
     case 'pie': pieMove(); break;
+    case 'axes': axesMove(); break;
     case 'text3d': showSnap(pointOnPlane(drawPlane())?.snap); break;
     case 'protractor': protMove(); break;
     case 'freehand': fhMove(); break;
@@ -5775,6 +5780,24 @@ async function text3dClick(){
   g.dispose(); snapshot(); const gid=nextGid++; groups.push({id:gid,name:'Text “'+t.txt.slice(0,24)+'”'});
   const o={id:nextId++,type:'geo',x:0,y:0,z:0,h:0,q:[0,0,0,1],color:DEF,b:nb,gid}; if(openGroup) delete o.gid; objs.push(o); sel=new Set([o.id]); clearEsel(); rebuild(); toast('3D text placed. Use Move to position it.');
 }
+
+/* Axes: place your own origin and red/green directions; drawing and inference follow them */
+let axesS=null;
+function applyAxes(){ const o=axesS?V3(...axesS.o):V3(), x=axesS?V3(...axesS.x).normalize():V3(1,0,0), g=axesS?V3(...axesS.g).normalize():V3(0,0,-1), b=x.clone().cross(g).normalize();
+  AX.x.copy(x); AX.z.copy(g); AX.y.copy(b);
+  const q=new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x,b,g.clone().negate())); axesG.position.copy(o); axesG.quaternion.copy(q); grid.position.set(o.x,o.y-0.002,o.z); grid.quaternion.copy(q); }
+function axesClick(){
+  if(!T.phase){ const D=drawPlane(), r=pointOnPlane(D); if(!r) return; T={phase:1,D,o:r.p.clone()}; return hint('Now click along the new red direction'); }
+  const r=pointOnPlane(T.D); if(!r) return; const v=r.p.clone().sub(T.o); v.addScaledVector(T.D.n,-v.dot(T.D.n)); if(v.length()<MIN) return;
+  if(T.phase===1){ T.x=v.normalize(); T.phase=2; return hint('Now click on the green side'); }
+  let g=v.addScaledVector(T.x,-v.dot(T.x)); if(g.length()<MIN) g=T.D.n.clone().cross(T.x); g.normalize();
+  snapshot(); axesS={o:T.o.toArray().map(r5),x:T.x.toArray().map(r5),g:g.toArray().map(r5)}; T={phase:0}; clearPreview(); applyAxes(); persist(); toast('Axes placed. Right-click › Reset axes puts them back.'); hint(HINTS.axes);
+}
+function axesMove(){ const D=T.phase?T.D:drawPlane(), r=pointOnPlane(D); showSnap(r&&r.snap); if(!r||!T.phase) return; clearPreview();
+  const v=r.p.clone().sub(T.o); v.addScaledVector(D.n,-v.dot(D.n));
+  if(T.phase===1) pLine([lift(D,T.o),lift(D,T.o.clone().add(v))],0xd23b2e);
+  else { pLine([lift(D,T.o),lift(D,T.o.clone().addScaledVector(T.x,2))],0xd23b2e); const g=v.addScaledVector(T.x,-v.dot(T.x)); pLine([lift(D,T.o),lift(D,T.o.clone().add(g))],0x2e9a3e); } }
+function resetAxes(){ snapshot(); axesS=null; applyAxes(); persist(); toast('Axes reset'); }
 
 /* change the shape just drawn (typed size or sides) */
 function redoShape(vals,seg){ if(lastOp.u!==undoStack.length) return toast('Draw a new shape to type its size'); setState(undoStack.pop()); const [p0,p1,D]=lastOp.args; createShape(p0,p1,D,vals,seg||lastOp.seg); }
@@ -6951,6 +6974,7 @@ function act(a){
     case 'gshow': opts.showGuides=!opts.showGuides; renderGuides(); return renderPanel();
     case 'gclear': snapshot(); guides=[]; renderGuides(); persist(); renderPanel(); return toast('Guides deleted');
     case 'delnote': return selNote&&delNote(selNote);
+    case 'resetaxes': return resetAxes();
     case 'reverse': return reverseFaces(); case 'flipx': return flipAlong('x'); case 'flipy': return flipAlong('y'); case 'flipz': return flipAlong('z');
     case 'soften': return geoEdgeFlag('soft'); case 'hideedges': return geoEdgeFlag('hid');
     case 'intersect-geo': { const o=objById(esel.o); return o&&geoIntersect(o,[...esel.f]); }
@@ -7088,7 +7112,7 @@ $('#views').addEventListener('click',e=>{ const v=e.target.dataset.v; if(!v) ret
 /* ---------- persistence & IO ---------- */
 const KEY='formwork.model.v1'; let warned=false;
 const usedImages=()=>{ const u={}; for(const o of objs) if(o.type==='img'&&images[o.src]) u[o.src]=images[o.src]; return u; };
-function persist(){ try{ localStorage.setItem(KEY,JSON.stringify({unit,objs,groups,tags,dims,guides,notes,scenes,sun:sunS,images:usedImages()})); }catch{ if(!warned){ warned=true; toast('Model too big to autosave here. Export a project file to keep it.'); } } }
+function persist(){ try{ localStorage.setItem(KEY,JSON.stringify({unit,objs,groups,tags,dims,guides,notes,scenes,sun:sunS,axes:axesS,images:usedImages()})); }catch{ if(!warned){ warned=true; toast('Model too big to autosave here. Export a project file to keep it.'); } } }
 function sanitize(d){
   const ok=n=>typeof n==='number'&&isFinite(n), list=Array.isArray(d.objs)?d.objs:[];
   const okB=b=>{ try{ if(!b||!Array.isArray(b.v)||!Array.isArray(b.e)||!Array.isArray(b.f)||!ok(b.n)) return false;
@@ -7134,6 +7158,7 @@ function sample(){ return {groups:[{id:1,name:'Cabin'}],objs:[
   {id:7,type:'cyl',x:-3.4,y:.6,z:-1.2,r:.12,h:2.2,color:'#a0522d',mat:'wood',name:'Leaning pole',q:[0.2588,0,0,0.9659]}
 ]}; }
 function loadModel(d){ const s=sanitize(d); images={}; for(const [k,v] of Object.entries(d.images||{})) if(typeof v==='string'&&/^data:image\/(png|jpeg|webp);base64,/.test(v)) images[k]=v;
+  { const z=d.axes, v3=a=>Array.isArray(a)&&a.length===3&&a.every(x=>typeof x==='number'&&isFinite(x)); axesS=z&&v3(z.o)&&v3(z.x)&&v3(z.g)?{o:z.o,x:z.x,g:z.g}:null; applyAxes(); }
   if(d.sun&&typeof d.sun==='object'){ const z=d.sun, okn=v=>typeof v==='number'&&isFinite(v); sunS={on:z.on!==false,t:okn(z.t)?Math.min(21,Math.max(4,z.t)):14,m:okn(z.m)?Math.min(11,Math.max(0,Math.round(z.m))):5,lat:okn(z.lat)?Math.min(66,Math.max(-66,z.lat)):34,north:okn(z.north)?((Math.round(z.north)%360)+360)%360:0}; }
   objs=s.objs.filter(o=>o.type!=='img'||images[o.src]); groups=s.groups; tags=s.tags; dims=s.dims; scenes=s.scenes; activeScene=null; guides=s.guides; notes=s.notes; selDim=null; selNote=null; nextId=objs.reduce((m,o)=>Math.max(m,o.id),0)+1; nextGid=groups.reduce((m,g)=>Math.max(m,g.id),0)+1; if(UNITS[d.unit]) unit=d.unit; $('#units').value=unit; sel.clear(); openGroup=null; }
 let restored=false;
@@ -7156,7 +7181,7 @@ function doExport(f){
   curFmt=f;
   document.querySelectorAll('#fmts button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.f===f));
   try{
-    if(f==='json') io.value=JSON.stringify({app:'formwork',version:9,unit,objs,groups,tags,dims,guides,notes,scenes,sun:sunS,images:usedImages()});
+    if(f==='json') io.value=JSON.stringify({app:'formwork',version:9,unit,objs,groups,tags,dims,guides,notes,scenes,sun:sunS,axes:axesS,images:usedImages()});
     else if(f==='obj') io.value=new OBJExporter().parse(exportGroup());
     else if(f==='stl') io.value=new STLExporter().parse(exportGroup());
     else new GLTFExporter().parse(exportGroup(),r=>io.value=JSON.stringify(r),err=>io.value='Export failed: '+err,{binary:false});
@@ -7243,7 +7268,7 @@ $('#bCopy').onclick=()=>{ navigator.clipboard.writeText(io.value).then(()=>toast
 $('#bLoad').onclick=()=>loadProject(io.value);
 $('#bDl').onclick=()=>{ if(!io.value||io.value.startsWith('Export failed')) return toast('Nothing to download yet'); offerFile('formwork.'+curFmt,io.value,{json:'application/json',stl:'model/stl',obj:'text/plain',gltf:'model/gltf+json'}[curFmt]); };
 $('#file').onchange=e=>{ const f=e.target.files[0]; if(f) f.text().then(loadProject); e.target.value=''; };
-$('#bNew').onclick=()=>{ cancelTool(); snapshot(); scenes=[]; activeScene=null; renderScenes(); objs=[]; groups=[]; tags=[]; dims=[]; guides=[]; notes=[]; selDim=null; selNote=null; sel.clear(); openGroup=null; rebuild(); view(V3(...VIEWS.iso)); toast('New model. Undo brings the old one back.'); };
+$('#bNew').onclick=()=>{ cancelTool(); snapshot(); axesS=null; applyAxes(); scenes=[]; activeScene=null; renderScenes(); objs=[]; groups=[]; tags=[]; dims=[]; guides=[]; notes=[]; selDim=null; selNote=null; sel.clear(); openGroup=null; rebuild(); view(V3(...VIEWS.iso)); toast('New model. Undo brings the old one back.'); };
 $('#units').onchange=e=>{ unit=e.target.value; persist(); renderPanel(); renderDims(); if(secOn()) setSec(); };
 
 /* ---------- start ---------- */

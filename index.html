@@ -5055,7 +5055,7 @@ function geoEdgeHits(maxPx,ex){
       const u=B.clone().sub(A), len=u.length(); u.divideScalar(len||1); let tt=rayLineParam(A,u); tt=tt==null?t*len:Math.max(0,Math.min(len,tt));
       const p=A.clone().addScaledVector(u,tt);
       if(fh){ const dp=p.distanceTo(org); if(fh.distance<dp-Math.max(1e-6,dp*2e-3)) continue; }
-      out.push({o,k:'e',id,p,d,u}); } }
+      out.push({o,k:'e',id,p,d,u,A,B}); } }
   return out.sort((a,b)=>a.d-b.d);
 }
 /* the loose face or edge under the cursor (edges win when close) */
@@ -5280,8 +5280,29 @@ function snapVert(ex){
   const r=vp.getBoundingClientRect(); let best=null,bd=14;
   for(const v of verts){ if(ex&&ex.has(v.id)||snapSkip&&snapSkip(v))continue; const s=toScreen(v.p,r); if(s.z>1)continue; const d=Math.hypot(s.x-mx,s.y-my)+(v.k==='Endpoint'?-2:0); if(d<bd){bd=d;best=v;} }
   if(opts.showGuides) for(const g of guides) if(g.t==='pt'){ const p=V3(...g.p), s=toScreen(p,r); if(s.z>1) continue; const d=Math.hypot(s.x-mx,s.y-my)-1; if(d<bd){bd=d;best={p,k:'Guide point',id:-1};} }
-  if(!best){ const e=geoEdgeHits(9,ex)[0]; if(e) best={p:e.p,k:'On edge',id:e.o.id,dir:e.u.clone()}; }
-  return best||guideSnap();
+  // lines near the cursor: edges, guide lines and the red/green/blue axes; where two of them cross is an intersection
+  if(!best||best.k!=='Endpoint'&&best.k!=='Guide point'){ const L=lineFeatures(ex), x=crossSnap(L,r);
+    if(x&&(!best||x.d<bd+3)) best=x.s;
+    else if(!best&&L.length){ const n=L[0]; best={p:n.p,k:n.k,id:n.id,...(n.u?{dir:n.u.clone()}:{})}; } }
+  return best;
+}
+function lineFeatures(ex){
+  const r=vp.getBoundingClientRect(), out=[];
+  for(const e of geoEdgeHits(12,ex)) out.push({a:e.A,u:e.u,len:e.A.distanceTo(e.B),p:e.p,d:e.d,k:'On edge',id:e.o.id});
+  const near=(a,u,k,id)=>{ const t=rayLineParam(a,u); if(t==null) return; const p=a.clone().addScaledVector(u,t), sp=toScreen(p,r); if(sp.z>1) return; const d=Math.hypot(sp.x-mx,sp.y-my); if(d<12) out.push({a,u,len:Infinity,p,d,k,id}); };
+  if(opts.showGuides) for(const g of guides) if(g.t==='line') near(V3(...g.p),V3(...g.d).normalize(),'On guide',-1);
+  for(const k of ['x','z','y']) near(axesG.position.clone(),AX[k].clone(),'On '+AXN[k]+' axis',-2);
+  return out.sort((a,b)=>a.d-b.d);
+}
+function crossSnap(L,r){
+  let best=null;
+  for(let i=0;i<L.length;i++) for(let j=i+1;j<L.length;j++){ const A=L[i],B=L[j], w=A.a.clone().sub(B.a), b=A.u.dot(B.u), den=1-b*b; if(den<1e-8) continue;
+    const s=(b*B.u.dot(w)-A.u.dot(w))/den, t=(B.u.dot(w)-b*A.u.dot(w))/den, P=A.a.clone().addScaledVector(A.u,s), Q2=B.a.clone().addScaledVector(B.u,t);
+    const tol=Math.max(1e-6,P.length()*1e-6); if(P.distanceTo(Q2)>tol) continue;
+    const e=Math.max(1e-9,tol); if(s<-e||s>A.len+e||t<-e||t>B.len+e) continue;
+    const sp=toScreen(P,r); if(sp.z>1) continue; const d=Math.hypot(sp.x-mx,sp.y-my); if(d>14) continue;
+    if(!best||d<best.d) best={d,s:{p:P,k:'Intersection',id:A.id}}; }
+  return best;
 }
 const gs=v=>gsnap.checked?Math.round(v/UNITS[unit].step)*UNITS[unit].step:v;
 // a drawing plane: origin o, normal n, in-plane axes u (local X) and w (local Z), orientation q

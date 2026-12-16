@@ -5431,6 +5431,7 @@ const up=e=>{
   if(!down) return; setRay(e); const d=down; down=null; onUp(d);
 };
 el.addEventListener('pointerup',up); el.addEventListener('pointercancel',up);
+window.addEventListener('pointerup',e=>{ if(T.erasing&&!el.contains(e.target)){ if(!T.n) undoStack.pop(); T={phase:0}; down=null; ptrs.clear(); rebuild(); } });
 el.addEventListener('contextmenu',e=>e.preventDefault());
 /* right-click menu, like SketchUp's (a right-drag still pans) */
 let rdown=null, ctxEl=null;
@@ -5490,6 +5491,7 @@ function onDown(){
   }
 }
 function onUp(d){
+  if(tool==='erase'&&T.erasing){ if(!T.n){ undoStack.pop(); if(!d.moved) eraseClick(); } T={phase:0}; return rebuild(); }
   if(d.moved&&T.phase&&T.dragStart&&DRAG.includes(tool)){ onDown(); return; }
   if(d.moved){ if(tool==='select'&&!d.touch) boxSelect(d); return; }
   if(tool==='select') clickSelect(d.shift);
@@ -5512,7 +5514,7 @@ function onMove(){
     case 'tape': updTape(); break;
     case 'dim': updDim(); break;
     case 'text': updText(); break;
-    case 'erase': T.erasing?eraseHover():hoverObj(); break;
+    case 'erase': (T.erasing&&down)?eraseHover():hoverObj(); break;
     case 'paint': case 'follow': hoverObj(); break;
     case 'chamfer': hoverEdge(); break;
     case 'thread': hoverFace(); break;

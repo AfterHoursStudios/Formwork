@@ -4982,6 +4982,7 @@ function rebuild(save=true,panel=true){
 
 
 /* ---------- loose geometry (SketchUp-style edges and faces) ---------- */
+const BACK='#aab9cc';
 let esel={o:null,f:new Set(),e:new Set()}, tmpGeo=[], geoLines=[], snapSkip=null;
 const eselN=()=>esel.f.size+esel.e.size;
 function clearEsel(){ esel={o:null,f:new Set(),e:new Set()}; }
@@ -5027,7 +5028,8 @@ function geoBuild(o){
 function drawGeo(o){
   const c=geoBuild(o), b=o.b, s=sel.has(o.id), q=Q(o), pos=P(o), M=M4(o);
   const place=m=>{ m.position.copy(pos); m.quaternion.copy(q); m.userData.id=o.id; m.userData.geo=true; world.add(m); return m; };
-  for(const p of c.parts){ const m=place(new THREE.Mesh(p.geo,makeMat({type:'geo',color:p.c||o.color,mat:p.m||(p.c?null:o.mat)},s))); m.castShadow=!m.material.transparent; m.receiveShadow=true; m.userData.fid=p.fid; meshes.push(m); }
+  for(const p of c.parts){ const m=place(new THREE.Mesh(p.geo,makeMat({type:'geo',color:p.c||o.color,mat:p.m||(p.c?null:o.mat)},s))); m.castShadow=!m.material.transparent; m.receiveShadow=true; m.userData.fid=p.fid; meshes.push(m);
+    if(!p.c&&!p.m&&!o.mat&&o.color===DEF&&!m.material.transparent){ m.material.side=THREE.FrontSide; const bk=place(new THREE.Mesh(p.geo,makeMat({type:'geo',color:BACK},s))); bk.material.side=THREE.BackSide; bk.receiveShadow=true; bk.userData.fid=p.fid; meshes.push(bk); } }
   const L=place(new THREE.LineSegments(c.eg,s?selLineMat:lineMat)); L.userData.eid=c.eid; geoLines.push(L);
   if(esel.o===o.id&&eselN()){
     const tp=[]; for(const f of esel.f) if(b.F.has(f)){ const t=b.triangulate(f); for(let i=0;i<t.length;i++) tp.push(t[i]); }
@@ -5080,7 +5082,7 @@ function geoPanel(){
   for(const e of es){ const E=b.E.get(e); len+=V3(...b.P(E.a)).distanceTo(V3(...b.P(E.b))); }
   const pl=(n,w)=>n+' '+w+(n===1?'':'s'), title=fs.length&&es.length?pl(fs.length,'face')+', '+pl(es.length,'edge'):fs.length?(fs.length===1?'Face':pl(fs.length,'face')):(es.length===1?'Edge':pl(es.length,'edge'));
   const info=[fs.length?`Area <b>${fmtA(area)}</b>`:'',es.length?`Length <b>${fmt(len)}</b>`:''].filter(Boolean).join(' · ');
-  return `<h2>${title}</h2><p class="muted" style="color:var(--ink)">${info}</p><p class="muted">Click picks one face or edge · double-click adds what touches it · triple-click picks everything connected · Shift-click adds or removes.</p><div class="acts">${fs.length?'<button class="btn" data-a="push">Push/Pull</button>':''}<button class="btn pri" data-a="group">Make group</button><button class="btn danger" data-a="del">Delete</button></div>${es.length?'<div class="acts"><button class="btn" data-a="soften" title="Smooth: hide the line and shade the faces as one curve">Soften</button><button class="btn" data-a="hideedges" title="Hide the line, keep the faces flat">Hide edges</button></div>':''}${fs.length?'<div class="acts"><button class="btn" data-a="intersect-geo" title="Add edges where these faces cut through other faces">Intersect faces</button></div>':''}`;
+  return `<h2>${title}</h2><p class="muted" style="color:var(--ink)">${info}</p><p class="muted">Click picks one face or edge · double-click adds what touches it · triple-click picks everything connected · Shift-click adds or removes.</p><div class="acts">${fs.length?'<button class="btn" data-a="push">Push/Pull</button>':''}<button class="btn pri" data-a="group">Make group</button><button class="btn danger" data-a="del">Delete</button></div>${es.length?'<div class="acts"><button class="btn" data-a="soften" title="Smooth: hide the line and shade the faces as one curve">Soften</button><button class="btn" data-a="hideedges" title="Hide the line, keep the faces flat">Hide edges</button></div>':''}${fs.length?'<div class="acts"><button class="btn" data-a="reverse" title="Turn the faces round (front and back)">Reverse faces</button><button class="btn" data-a="intersect-geo" title="Add edges where these faces cut through other faces">Intersect faces</button></div>':''}`;
 }
 function geoEdgeFlag(k){ const o=objById(esel.o); if(!o) return; snapshot(); for(const e of esel.e){ const E=o.b.E.get(e); if(E){ E[k]=true; } } o.b.rev++; const n=esel.e.size; esel.e.clear(); if(!eselN()) clearEsel(); rebuild(); toast((k==='soft'?'Softened ':'Hid ')+n+' edge'+(n===1?'':'s')+'. Shift+H shows hidden edges again.'); }
 /* add edges where faces cut through each other; faces of other visible geometry count too */
@@ -5238,6 +5240,21 @@ function followGeoClick(g){
   geoFollow(g.o,T.gprof.fid,ch.v,ch.closed);
 }
 
+/* Reverse faces: turn picked faces round (front ↔ back) */
+function reverseFaces(){ const o=objById(esel.o); if(!o||!esel.f.size) return toast('Pick faces to reverse'); snapshot(); for(const f of esel.f) o.b.flipFace(f); o.b.rev++; rebuild(); toast('Reversed '+esel.f.size+' face'+(esel.f.size===1?'':'s')); }
+/* Flip along an axis: mirror the selection about its own center */
+function flipAlong(ax){
+  const M=new THREE.Matrix4().makeScale(ax==='x'?-1:1,ax==='y'?-1:1,ax==='z'?-1:1);
+  if(eselN()){ const st=geoGrab(null); snapSkip=null; if(!st) return; const o=objById(st.id), c=geoCenter(st); snapshot();
+    const f=p=>{ const w=wld(o,p).sub(c).applyMatrix4(M).add(c); return loc(o,w); }; const vs=new Set(st.vids);
+    o.b.moveVerts(st.vids,f); for(const [fid,F] of [...o.b.F]) if(F.loops.every(l=>l.every(v=>vs.has(v)))) o.b.flipFace(fid); o.b.settle(st.vids); o.b.rev++; rebuild(); return toast('Flipped along '+AXN[ax]); }
+  const ids=[...sel]; if(!ids.length) return toast('Select something to flip'); const c=selBounds(ids).getCenter(V3()); snapshot(); let skip=0;
+  for(const id of ids){ const o=objById(id);
+    if(isGeo(o)){ const g=clone(o); o.b.transformAll(p=>loc(g,wld(g,p).sub(c).applyMatrix4(M).add(c))); for(const fid of [...o.b.F.keys()]) o.b.flipFace(fid); continue; }
+    if(['box','cyl','img'].includes(o.type)){ const p=P(o).sub(c).applyMatrix4(M).add(c), R=new THREE.Matrix4().makeRotationFromQuaternion(Q(o)), R2=M.clone().multiply(R).multiply(M); setP(o,p); o.q=new THREE.Quaternion().setFromRotationMatrix(R2).toArray().map(r5); if(o.th) o.th.hand=o.th.hand==='L'?'R':'L'; continue; }
+    skip++; }
+  rebuild(); toast('Flipped along '+AXN[ax]+(skip?` (${skip} older shape${skip===1?'':'s'} skipped: explode them first)`:''));
+}
 /* pull grouped geometry back out into the loose geometry */
 function explodeGeo(m){
   const L=objs.find(x=>isGeo(x)&&!x.gid&&x!==m)||(()=>{ const o={id:nextId++,type:'geo',x:0,y:0,z:0,h:0,q:[0,0,0,1],color:DEF,b:new Brep()}; objs.push(o); return o; })();
@@ -5471,13 +5488,13 @@ function openCtx(x,y){
   if(o&&!inSel){ clk={t:0,key:'',n:0}; clickSelect(false); }
   const ids=[...sel], objsSel=ids.map(objById).filter(Boolean), grp=objsSel.find(x=>x.gid&&x.gid!==openGroup), solid=objsSel.find(x=>!x.gid&&!isGeo(x)&&x.type!=='img'&&x.type!=='path');
   const items=[];
-  if(eselN()){ items.push(['group','Make group']); if(esel.f.size) items.push(['intersect-geo','Intersect faces']); if(esel.e.size) items.push(['soften','Soften edges'],['hideedges','Hide edges']); items.push(['-'],['del','Erase']); }
+  if(eselN()){ items.push(['group','Make group']); if(esel.f.size) items.push(['reverse','Reverse faces'],['intersect-geo','Intersect faces']); items.push(['flipx','Flip along red'],['flipz','Flip along green'],['flipy','Flip along blue']); if(esel.e.size) items.push(['soften','Soften edges'],['hideedges','Hide edges']); items.push(['-'],['del','Erase']); }
   else if(objsSel.length){
     if(grp) items.push(['ungroup','Explode'],['open','Edit group']);
     else if(solid) items.push(['ungroup','Explode into edges and faces']);
     if(grp&&!groups.find(x=>x.id===grp.gid)?.cid) items.push(['comp','Make component']);
     if(objsSel.length>1&&!grp) items.push(['group','Make group']);
-    items.push(['hide','Hide'],['-'],['del','Erase']); }
+    items.push(['flipx','Flip along red'],['flipz','Flip along green'],['flipy','Flip along blue'],['hide','Hide'],['-'],['del','Erase']); }
   if(openGroup) items.push(['-'],['closegrp','Close group']);
   items.push(['-'],['showall','Unhide all']);
   while(items[0]?.[0]==='-') items.shift();
@@ -6907,6 +6924,7 @@ function act(a){
     case 'gshow': opts.showGuides=!opts.showGuides; renderGuides(); return renderPanel();
     case 'gclear': snapshot(); guides=[]; renderGuides(); persist(); renderPanel(); return toast('Guides deleted');
     case 'delnote': return selNote&&delNote(selNote);
+    case 'reverse': return reverseFaces(); case 'flipx': return flipAlong('x'); case 'flipy': return flipAlong('y'); case 'flipz': return flipAlong('z');
     case 'soften': return geoEdgeFlag('soft'); case 'hideedges': return geoEdgeFlag('hid');
     case 'intersect-geo': { const o=objById(esel.o); return o&&geoIntersect(o,[...esel.f]); }
     case 'intersect-grp': { const gm=[...sel].map(objById).filter(isGeo); const L=objs.find(x=>isGeo(x)&&!x.gid); if(!gm.length) return; if(!L) return toast('There’s no loose geometry for it to cut'); const extra=[]; for(const x of gm){ const tb=x.b.clone(); tb.transformAll(p=>loc(L,wld(x,p))); for(const f of tb.F.keys()) extra.push({...tb._region(f),ext:true}); } snapshot(); const n=L.b.intersectFaces([...L.b.F.keys()],extra,true); rebuild(); return toast(n?'Added edges in the loose geometry where the group cuts it':'The group doesn’t cut through any loose faces'); }

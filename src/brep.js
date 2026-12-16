@@ -170,7 +170,7 @@ class Brep{
   }
   _loopKey(l){ return [...l].sort((x,y)=>x-y).join(','); }
   /* a face's region frozen in 2D, so it can be tested after the face's edges change */
-  _region(fid){ const f=this.F.get(fid), {u,w,loops}=this.face2D(fid); return {fid,n:f.n,d:this.plane(fid).d,c:f.c,m:f.m,u,w,L:loops,loops:f.loops.map(l=>l.slice())}; }
+  _region(fid){ const f=this.F.get(fid), {u,w,loops}=this.face2D(fid); return {fid,n:f.n,d:this.plane(fid).d,c:f.c,m:f.m,u,w,L:loops,loops:f.loops.map(l=>l.slice()),P:f.loops.map(l=>l.map(v=>this.P(v).slice()))}; }
   /* rebuild faces around the given edges: split faces they cross, make faces for closed loops, attach holes */
   heal(eids,keep=null){
     eids=eids.filter(e=>this.E.has(e)); if(!eids.length) return []; this.rev++;
@@ -180,6 +180,7 @@ class Brep{
       for(const [fid,f] of [...this.F]) if(!this._loopsHave(f.loops,e.a,e.b)&&this.inFace(fid,mid)){ gone.push(this._region(fid)); this.F.delete(fid); } }
     const seeds=new Set(eids);
     for(const g of gone){ for(let i=1;i<g.loops.length;i++) oldHoles.push(g.loops[i]); for(const l of g.loops) for(let i=0;i<l.length;i++){ const e=this.edgeOf(l[i],l[(i+1)%l.length]); if(e!=null) seeds.add(e); } }
+    if(keep) for(const r of keep) if(r.P) for(let i=1;i<r.P.length;i++){ const ids=r.P[i].map(p=>this.findV(p)); if(ids.every(v=>v!=null)) oldHoles.push(ids); }
     const made=this._makeFaces([...seeds],keep?[...gone,...keep]:gone,!!keep);
     this._attachHoles(made,oldHoles);
     return made;
@@ -350,7 +351,7 @@ class Brep{
   }
   /* ---- push / pull ---- */
   /* a region (like _region) for a planned polygon of points */
-  _polyRegion(loops,n,attrs={}){ const [u,w]=basisOf(n); return {n,d:vdot(n,loops[0][0]),u,w,L:loops.map(l=>l.map(p=>[vdot(p,u),vdot(p,w)])),...attrs}; }
+  _polyRegion(loops,n,attrs={}){ const [u,w]=basisOf(n); return {n,d:vdot(n,loops[0][0]),u,w,L:loops.map(l=>l.map(p=>[vdot(p,u),vdot(p,w)])),P:loops,...attrs}; }
   /* push or pull face fid by distance d along its normal (SketchUp rules):
      a cap whose neighbours all run along the push direction just moves; otherwise new sides are made.
      A free face stays behind as the far side; a face on a solid is replaced. Pushing onto a face on the far side cuts through. */

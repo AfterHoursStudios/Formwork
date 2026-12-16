@@ -125,3 +125,16 @@ b.addLoop([[1,-1,-1],[1,3,-1],[1,3,3],[1,-1,3]]); const pl=[...b.F].find(([i,f])
 const n0=b.F.size; b.intersectFaces([pl]); ok(b.F.size>n0+2,'intersecting a plane through a box splits its faces ('+n0+' → '+b.F.size+')');
 const j2=JSON.stringify(b.toJSON()); const b3=Brep.from(JSON.parse(j2)); ok(b3.F.size===b.F.size,'rounded save loads back');
 console.log(fails?fails+' FAILED':'ALL PASS');
+// ---- openings survive push/pull ----
+b=new Brep(); rect(b,0,0,4,4); rect(b,1,1,2,2); rect(b,2.5,2.5,3.5,3.5);
+for(const [i,f] of [...b.F]) if(f.loops.length===1&&area(b,i)<2) b.deleteFaces([i]);
+F0=[...b.F.keys()][0]; ok(b.F.get(F0).loops.length===3,'face with two openings');
+b.pushPull(F0,(b.F.get(F0).n[1]>0?1:-1)*1);
+const tops=[...b.F.values()].filter(f=>Math.abs(f.n[1])>0.9); ok(tops.length===2&&tops.every(f=>f.loops.length===3),'after pulling, top and bottom both keep the 2 openings ('+tops.map(f=>f.loops.length)+')');
+ok(Math.abs(Math.abs(vol(b))-(16-2))<1e-6,'volume leaves the openings empty ('+vol(b)+', '+b.F.size+' faces)');
+// circle opening
+b=new Brep(); rect(b,0,0,4,4); const cc3=[]; for(let i=0;i<24;i++){ const a=i/24*2*Math.PI; cc3.push([2+0.5*Math.cos(a),0,2+0.5*Math.sin(a)]); } b.addLoop(cc3,{cv:1});
+for(const [i,f] of [...b.F]) if(f.loops.length===1&&area(b,i)<2) b.deleteFaces([i]);
+F0=[...b.F.keys()][0]; b.pushPull(F0,(b.F.get(F0).n[1]>0?1:-1)*1); ok(b.F.size===2+4+24&&[...b.F.values()].filter(f=>f.loops.length===2).length===2,'round opening stays open through the block ('+b.F.size+' faces)');
+// push a solid's holed face (box top with an opening) up
+console.log(fails?fails+' FAILED':'ALL PASS');

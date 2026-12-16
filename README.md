@@ -60,6 +60,7 @@ Everything you draw is loose edges and faces until you group it:
 - Move and Rotate work on the selected faces and edges, and connected geometry stretches along; Ctrl-copies weld onto what they touch.
 - Camera tools: Orbit (O), Pan, Zoom (Z), Zoom window, Zoom extents (Shift+Z or Fit), Look around and Walk.
 - Unpainted faces show their back in blue-grey, like SketchUp. Reverse faces turns faces round; Flip along red/green/blue mirrors the selection (right-click menu).
+- Face styles (the Style button): Textures, Colors, Monochrome, Hidden line, Wireframe; plus an X-ray toggle to see through faces.
 - Right-click opens a menu like SketchUp's: Explode, Edit group, Make group, Make component, Hide, Erase, Soften/Hide edges, Intersect faces.
 - Make Group (G) wraps the selection into a group; Explode (Shift+G) puts a group's geometry back. Explode also turns older solid objects (and imported meshes) into editable edges and faces.
 - Offset, Scale, Follow Me, Chamfer/Round and Thread all work on loose geometry: Follow Me sweeps a face along picked edges (or along a face's border, or the line you click), Chamfer and Round cut one edge or a whole rim of a closed solid, and Thread replaces a loose cylinder with a threaded one.

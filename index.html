@@ -112,7 +112,7 @@ aside hr{border:0;border-top:1px solid var(--line);margin:14px 0}
 <main>
   <div id="vp">
     <div id="snap"></div><div id="tip"></div><div id="dim"></div><div id="toast"></div><div id="busy">Working…</div>
-    <div id="views"><button data-v="iso">Iso</button><button data-v="top">Top</button><button data-v="front">Front</button><button data-v="right">Right</button><button data-v="fit">Fit</button><button data-v="sec" aria-pressed="false">Section</button><button data-v="par" aria-pressed="false">Parallel</button><button data-v="sun" aria-pressed="false">Sun</button></div>
+    <div id="views"><button data-v="iso">Iso</button><button data-v="top">Top</button><button data-v="front">Front</button><button data-v="right">Right</button><button data-v="fit">Fit</button><button data-v="sec" aria-pressed="false">Section</button><button data-v="par" aria-pressed="false">Parallel</button><button data-v="sun" aria-pressed="false">Sun</button><button data-v="style" title="Face style: textures, monochrome, hidden line or wireframe">Textures</button><button data-v="xray" aria-pressed="false" title="See through faces">X-ray</button></div>
     <div id="scenes"></div>
     <div id="sunbox">
       <label><input type="checkbox" id="sunOn" checked> Shadows</label>
@@ -4886,7 +4886,7 @@ const pmrem=new THREE.PMREMGenerator(renderer), envTex=pmrem.fromScene(new RoomE
 const matCache={};
 function matInfo(k){
   if(matCache[k]) return matCache[k]; const M=MATS[k]; if(!M) return null;
-  const c=canvasOf(512,M.draw), tex=new THREE.CanvasTexture(c); tex.colorSpace=THREE.SRGBColorSpace; tex.wrapS=tex.wrapT=THREE.RepeatWrapping; tex.repeat.set(1/M.size,1/M.size); tex.anisotropy=4;
+  const c=canvasOf(512,M.draw), tex=new THREE.CanvasTexture(c); tex.colorSpace=THREE.SRGBColorSpace; try{ const one=document.createElement('canvas'); one.width=one.height=1; const g1=one.getContext('2d'); g1.drawImage(c,0,0,1,1); const d=g1.getImageData(0,0,1,1).data; tex.userData.avg='#'+[d[0],d[1],d[2]].map(x=>x.toString(16).padStart(2,'0')).join(''); }catch{} tex.wrapS=tex.wrapT=THREE.RepeatWrapping; tex.repeat.set(1/M.size,1/M.size); tex.anisotropy=4;
   const th=canvasOf(64,(g)=>g.drawImage(c,0,0,64,64)).toDataURL('image/jpeg',.8);
   return matCache[k]={tex,thumb:th,M};
 }
@@ -4970,6 +4970,7 @@ function rebuild(save=true,panel=true){
     verts.push(...vertsOf(o));
   }
   for(const [k,c] of gcache) if(!used.has(k)){ c.g.dispose(); c.e?.dispose(); gcache.delete(k); }
+  applyStyle();
   for(const [id,c] of geoCache) if(!objById(id)){ c.parts.forEach(p=>p.geo.dispose()); c.eg.dispose(); geoCache.delete(id); }
   world.updateMatrixWorld(true);
   ctx.children.forEach(c=>c.geometry.dispose()); ctx.clear();
@@ -7046,7 +7047,17 @@ function toggleSection(){
   if(on){ const b=bounds(); sech.max=Math.max(1,b.max.y+0.1).toFixed(2); if(+sech.value>+sech.max||+sech.value<=0) sech.value=(b.max.y/2).toFixed(2); setSec(); }
 }
 sech.addEventListener('input',setSec);
-$('#views').addEventListener('click',e=>{ const v=e.target.dataset.v; if(!v) return; if(v==='sec') return toggleSection(); if(v==='par') return setProjection(camera!==ortho); if(v==='sun'){ const box=$('#sunbox'), on=box.style.display!=='grid'; box.style.display=on?'grid':'none'; e.target.setAttribute('aria-pressed',on); if(on) updateSun(); return; } view(v==='fit'?null:V3(...VIEWS[v])); });
+const STYLES=[['tex','Textures'],['shaded','Colors'],['mono','Monochrome'],['hidden','Hidden line'],['wire','Wireframe']];
+/* face styles and X-ray, applied over the normal materials after each rebuild */
+function applyStyle(){ const st=opts.vstyle||'tex', xr=!!opts.xray; if(st==='tex'&&!xr) return;
+  for(const m of meshes){ let mt=m.material; if(!mt) continue; const back=mt.side===THREE.BackSide, sel=(mt.emissiveIntensity||0)>0;
+    if(st==='wire'){ mt.visible=false; m.castShadow=false; continue; }
+    if(st==='hidden'){ m.material=new THREE.MeshBasicMaterial({color:sel?0xd3e1ff:0xffffff,side:mt.side,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1}); mt.dispose(); mt=m.material; m.castShadow=false; }
+    else if(st==='mono'||st==='shaded'&&mt.map){ const col=st==='mono'?(back?BACK:'#e4e4e4'):(mt.map?.userData?.avg||'#c9c3b8'); m.material=new THREE.MeshStandardMaterial({color:col,roughness:.9,side:mt.side,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1,emissive:sel?0x1f6bff:0,emissiveIntensity:sel?.3:0}); mt.dispose(); mt=m.material; }
+    if(xr){ mt.transparent=true; mt.opacity=Math.min(mt.opacity??1,.45); mt.depthWrite=false; m.castShadow=false; } } }
+$('#views').addEventListener('click',e=>{ const v=e.target.dataset.v; if(!v) return;
+  if(v==='style'){ const i=(STYLES.findIndex(x=>x[0]===(opts.vstyle||'tex'))+1)%STYLES.length; opts.vstyle=STYLES[i][0]; e.target.textContent=STYLES[i][1]; rebuild(false); return toast('Face style: '+STYLES[i][1]); }
+  if(v==='xray'){ opts.xray=!opts.xray; e.target.setAttribute('aria-pressed',opts.xray); rebuild(false); return toast('X-ray '+(opts.xray?'on':'off')); } if(v==='sec') return toggleSection(); if(v==='par') return setProjection(camera!==ortho); if(v==='sun'){ const box=$('#sunbox'), on=box.style.display!=='grid'; box.style.display=on?'grid':'none'; e.target.setAttribute('aria-pressed',on); if(on) updateSun(); return; } view(v==='fit'?null:V3(...VIEWS[v])); });
 
 /* ---------- persistence & IO ---------- */
 const KEY='formwork.model.v1'; let warned=false;

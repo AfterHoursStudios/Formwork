@@ -5357,7 +5357,7 @@ const ACTS=[['undo','Undo','Ctrl+Z'],['redo','Redo','Ctrl+Y'],['group','Group','
 $('#tools').innerHTML=TOOLS.map(([id,l,k])=>`<button class="tb" data-t="${id}" aria-pressed="false" title="${l} (${k})"><svg viewBox="0 0 24 24">${I[id]}</svg>${l}</button>`).join('')
  +'<span class="sep"></span>'+ACTS.map(([id,l,k])=>`<button class="tb" data-a="${id}" title="${l} (${k})"><svg viewBox="0 0 24 24">${I[id]}</svg>${l}</button>`).join('');
 const HINTS={
- select:'Drag a box to select: left to right picks what is fully inside, right to left picks what it touches · Middle-drag orbits, Shift+middle or right-drag pans · Click a face or edge to pick it · Double-click adds what touches it, triple-click picks everything connected · Click a group to select it, double-click to edit inside · Shift adds',
+ select:'Right-click for Explode, Make group and more · Drag a box to select: left to right picks what is fully inside, right to left picks what it touches · Middle-drag orbits, Shift+middle or right-drag pans · Click a face or edge to pick it · Double-click adds what touches it, triple-click picks everything connected · Click a group to select it, double-click to edit inside · Shift adds',
  line:'Click points on the ground or any face · Hover the end of another line, then move away: a dotted line shows when you line up with it, for square corners · Closing a loop makes a face · Enter, Esc or double-click stops',
  arc:'Click the start, then the end, then move to bend it and click · Type a bulge + Enter · Mix with Line (L) in one shape; click the first point to close a face',
  rect:'Click two corners on the ground or any face, or drag · Type 3, 2 + Enter for an exact size',
@@ -5432,6 +5432,38 @@ const up=e=>{
 };
 el.addEventListener('pointerup',up); el.addEventListener('pointercancel',up);
 el.addEventListener('contextmenu',e=>e.preventDefault());
+/* right-click menu, like SketchUp's (a right-drag still pans) */
+let rdown=null, ctxEl=null;
+el.addEventListener('pointerdown',e=>{ closeCtx(); if(e.button===2&&e.pointerType==='mouse') rdown={x:e.clientX,y:e.clientY}; });
+el.addEventListener('pointerup',e=>{ if(e.button!==2||!rdown) return; const d=rdown; rdown=null; if(Math.hypot(e.clientX-d.x,e.clientY-d.y)>5) return; setRay(e); openCtx(e.clientX,e.clientY); });
+function closeCtx(){ if(ctxEl){ ctxEl.remove(); ctxEl=null; } }
+document.addEventListener('pointerdown',e=>{ if(ctxEl&&!ctxEl.contains(e.target)) closeCtx(); },true);
+document.addEventListener('keydown',e=>{ if(e.key==='Escape') closeCtx(); },true);
+function openCtx(x,y){
+  if(T.phase) cancelTool();
+  // right-clicking something that isn't selected selects it first
+  const g=pickGeo(), h=pickAny(), o=g&&(g.k==='e'||!h||h.object.userData.geo)?g.o:h&&objById(h.object.userData.id);
+  const inSel=o&&(sel.has(o.id)||esel.o===o.id&&g&&(g.k==='e'?esel.e.has(g.id):esel.f.has(g.id)));
+  if(o&&!inSel){ clk={t:0,key:'',n:0}; clickSelect(false); }
+  const ids=[...sel], objsSel=ids.map(objById).filter(Boolean), grp=objsSel.find(x=>x.gid&&x.gid!==openGroup), solid=objsSel.find(x=>!x.gid&&!isGeo(x)&&x.type!=='img'&&x.type!=='path');
+  const items=[];
+  if(eselN()){ items.push(['group','Make group']); if(esel.f.size) items.push(['intersect-geo','Intersect faces']); if(esel.e.size) items.push(['soften','Soften edges'],['hideedges','Hide edges']); items.push(['-'],['del','Erase']); }
+  else if(objsSel.length){
+    if(grp) items.push(['ungroup','Explode'],['open','Edit group']);
+    else if(solid) items.push(['ungroup','Explode into edges and faces']);
+    if(grp&&!groups.find(x=>x.id===grp.gid)?.cid) items.push(['comp','Make component']);
+    if(objsSel.length>1&&!grp) items.push(['group','Make group']);
+    items.push(['hide','Hide'],['-'],['del','Erase']); }
+  if(openGroup) items.push(['-'],['closegrp','Close group']);
+  items.push(['-'],['showall','Unhide all']);
+  while(items[0]?.[0]==='-') items.shift();
+  ctxEl=document.createElement('div'); ctxEl.className='ctx';
+  ctxEl.style.cssText=`position:fixed;left:${x}px;top:${y}px;z-index:60;background:#fff;border:1px solid #d5d9de;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.18);padding:4px;min-width:190px;font:13px/1.2 system-ui,sans-serif`;
+  ctxEl.innerHTML=items.map(([a,l])=>a==='-'?'<div style="height:1px;background:#e5e8ec;margin:4px 2px"></div>':`<button data-ctx="${a}" style="display:block;width:100%;text-align:left;border:0;background:none;padding:7px 10px;border-radius:5px;cursor:pointer;color:${a==='del'?'#c0392b':'#15181c'}">${l}</button>`).join('');
+  ctxEl.querySelectorAll('button').forEach(b=>{ b.onmouseenter=()=>b.style.background='#eef3ff'; b.onmouseleave=()=>b.style.background='none'; b.onclick=()=>{ const a=b.dataset.ctx; closeCtx(); if(a==='closegrp'){ openGroup=null; sel.clear(); clearEsel(); rebuild(false); return hint(HINTS.select); } act(a); }; });
+  document.body.appendChild(ctxEl);
+  const r=ctxEl.getBoundingClientRect(); if(r.right>innerWidth) ctxEl.style.left=(innerWidth-r.width-4)+'px'; if(r.bottom>innerHeight) ctxEl.style.top=(innerHeight-r.height-4)+'px';
+}
 el.addEventListener('pointerleave',()=>{ if(!T.phase){showSnap(null);setHover(null);} });
 el.addEventListener('dblclick',e=>{
   setRay(e);

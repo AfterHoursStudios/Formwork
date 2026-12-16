@@ -5357,7 +5357,7 @@ const ACTS=[['undo','Undo','Ctrl+Z'],['redo','Redo','Ctrl+Y'],['group','Group','
 $('#tools').innerHTML=TOOLS.map(([id,l,k])=>`<button class="tb" data-t="${id}" aria-pressed="false" title="${l} (${k})"><svg viewBox="0 0 24 24">${I[id]}</svg>${l}</button>`).join('')
  +'<span class="sep"></span>'+ACTS.map(([id,l,k])=>`<button class="tb" data-a="${id}" title="${l} (${k})"><svg viewBox="0 0 24 24">${I[id]}</svg>${l}</button>`).join('');
 const HINTS={
- select:'Click a face or edge to pick it · Double-click adds what touches it, triple-click picks everything connected · Click a group to select it, double-click to edit inside · Shift-click adds · Drag to orbit',
+ select:'Drag a box to select: left to right picks what is fully inside, right to left picks what it touches · Middle-drag orbits, Shift+middle or right-drag pans · Click a face or edge to pick it · Double-click adds what touches it, triple-click picks everything connected · Click a group to select it, double-click to edit inside · Shift adds',
  line:'Click points on the ground or any face · Hover the end of another line, then move away: a dotted line shows when you line up with it, for square corners · Closing a loop makes a face · Enter, Esc or double-click stops',
  arc:'Click the start, then the end, then move to bend it and click · Type a bulge + Enter · Mix with Line (L) in one shape; click the first point to close a face',
  rect:'Click two corners on the ground or any face, or drag · Type 3, 2 + Enter for an exact size',
@@ -5386,7 +5386,8 @@ function setTool(t){
   document.querySelectorAll('.tb[data-t]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===t));
   hint(HINTS[t]); $('#vcbl').textContent=VL[t]||'Measurements'; vcb.value='';
   const orb=t==='orbit'||t==='select';
-  controls.mouseButtons={LEFT:orb?THREE.MOUSE.ROTATE:-1,MIDDLE:THREE.MOUSE.ROTATE,RIGHT:THREE.MOUSE.PAN};
+  // left button never orbits except with the Orbit tool; the middle button orbits (Shift+middle pans), like SketchUp
+  controls.mouseButtons={LEFT:t==='orbit'?THREE.MOUSE.ROTATE:-1,MIDDLE:THREE.MOUSE.ROTATE,RIGHT:THREE.MOUSE.PAN};
   controls.touches={ONE:orb?THREE.TOUCH.ROTATE:-1,TWO:THREE.TOUCH.DOLLY_PAN};
   $('#locks').style.display=(t==='line'||t==='arc'||t==='move'||t==='rotate')?'flex':'none';
   $('#cpy').style.display=t==='move'?'':'none'; $('#fin').style.display=(t==='line'||t==='arc')?'':'none';
@@ -5419,6 +5420,7 @@ el.addEventListener('pointermove',e=>{
   if(ptrs.size>1) return;
   setRay(e);
   if(down&&Math.hypot(e.clientX-down.x,e.clientY-down.y)>6) down.moved=true;
+  if(down&&tool==='select'&&!down.touch){ if(down.moved) boxDrag(e); return; }
   if(down&&(tool==='select'||tool==='orbit')) return;
   onMove();
 });
@@ -5457,7 +5459,7 @@ function onDown(){
 }
 function onUp(d){
   if(d.moved&&T.phase&&T.dragStart&&DRAG.includes(tool)){ onDown(); return; }
-  if(d.moved) return;
+  if(d.moved){ if(tool==='select'&&!d.touch) boxSelect(d); return; }
   if(tool==='select') clickSelect(d.shift);
   else if(tool==='paint') paintClick();
   else if(tool==='follow') followClick();
@@ -5514,8 +5516,49 @@ function removeHit(){ const g=pickGeo(); if(g&&geoEditable(g.o)){ if(g.k!=='e') 
 function eraseHover(){ if(removeHit()){ T.n++; rebuild(false,false); } }
 function eraseClick(){ if(!pickAny()&&!pickGeo()) return; snapshot(); removeHit(); rebuild(); }
 function delSel(){
-  if(eselN()){ const o=objById(esel.o); if(!o){ clearEsel(); return rebuild(false); } snapshot(); o.b.deleteEdges([...esel.e]); o.b.deleteFaces([...esel.f].filter(f=>o.b.F.has(f))); clearEsel(); return rebuild(); }
-  if(!sel.size) return toast('Select something to delete'); snapshot(); objs=objs.filter(o=>!sel.has(o.id)); sel.clear(); prune(); rebuild(); }
+  if(!eselN()&&!sel.size) return toast('Select something to delete'); snapshot();
+  if(eselN()){ const o=objById(esel.o); if(o){ o.b.deleteEdges([...esel.e]); o.b.deleteFaces([...esel.f].filter(f=>o.b.F.has(f))); } clearEsel(); }
+  if(sel.size){ objs=objs.filter(o=>!sel.has(o.id)); sel.clear(); prune(); }
+  rebuild(); }
+/* ---------- box selection (left to right: fully inside; right to left: touching) ---------- */
+let boxEl=null;
+function boxDrag(e){
+  if(!boxEl){ boxEl=document.createElement('div'); boxEl.style.cssText='position:fixed;pointer-events:none;z-index:50;border:1px solid #1f6bff;background:rgba(31,107,255,.08)'; document.body.appendChild(boxEl); }
+  const x0=Math.min(down.x,e.clientX), y0=Math.min(down.y,e.clientY), cross=e.clientX<down.x;
+  Object.assign(boxEl.style,{left:x0+'px',top:y0+'px',width:Math.abs(e.clientX-down.x)+'px',height:Math.abs(e.clientY-down.y)+'px',borderStyle:cross?'dashed':'solid',borderColor:cross?'#1e9e4a':'#1f6bff',background:cross?'rgba(30,158,74,.08)':'rgba(31,107,255,.08)'});
+  showTip(cross?'Touching':'Fully inside'); down.bx=e.clientX; down.by=e.clientY;
+}
+function boxSelect(d){
+  if(boxEl){ boxEl.remove(); boxEl=null; } showTip(null); if(d.bx==null) return;
+  const r=vp.getBoundingClientRect(), R={x0:Math.min(d.x,d.bx)-r.left,x1:Math.max(d.x,d.bx)-r.left,y0:Math.min(d.y,d.by)-r.top,y1:Math.max(d.y,d.by)-r.top}, cross=d.bx<d.x;
+  const sc=p=>{ const s=toScreen(p,r); return s.z>1?null:s; }, inR=s=>s&&s.x>=R.x0&&s.x<=R.x1&&s.y>=R.y0&&s.y<=R.y1;
+  const segHit=(a,b)=>{ if(!a||!b) return false; if(inR(a)||inR(b)) return true; const C=[[R.x0,R.y0],[R.x1,R.y0],[R.x1,R.y1],[R.x0,R.y1]];
+    const X=(p,q,u,v)=>{ const d1=(q.x-p.x)*(u[1]-p.y)-(q.y-p.y)*(u[0]-p.x), d2=(q.x-p.x)*(v[1]-p.y)-(q.y-p.y)*(v[0]-p.x), d3=(v[0]-u[0])*(p.y-u[1])-(v[1]-u[1])*(p.x-u[0]), d4=(v[0]-u[0])*(q.y-u[1])-(v[1]-u[1])*(q.x-u[0]); return d1*d2<0&&d3*d4<0; };
+    for(let i=0;i<4;i++) if(X(a,b,C[i],C[(i+1)%4])) return true; return false; };
+  if(!d.shift){ sel.clear(); clearEsel(); }
+  // loose geometry you can edit here: its faces and edges
+  const G=objs.find(o=>isGeo(o)&&!hidden(o)&&(openGroup?o.gid===openGroup:!o.gid));
+  if(G&&(!esel.o||esel.o===G.id)){ const b=G.b, M=M4(G), S=new Map(); for(const [v,p] of b.V) S.set(v,sc(V3(p[0],p[1],p[2]).applyMatrix4(M)));
+    const eOK=E=>cross?segHit(S.get(E.a),S.get(E.b)):inR(S.get(E.a))&&inR(S.get(E.b));
+    for(const [id,E] of b.E) if(!E.hid&&eOK(E)){ esel.o=G.id; esel.e.add(id); }
+    for(const [fid,F] of b.F){ const l=F.loops[0]; let ok=cross?l.some((v,i)=>segHit(S.get(v),S.get(l[(i+1)%l.length]))):l.every(v=>inR(S.get(v)));
+      if(!ok&&cross){ // the box lies inside the face
+        const P=l.map(v=>S.get(v)); if(P.every(Boolean)){ const cx=(R.x0+R.x1)/2, cy=(R.y0+R.y1)/2; let c=false; for(let i=0,j=P.length-1;i<P.length;j=i++){ if((P[i].y>cy)!==(P[j].y>cy)&&cx<(P[j].x-P[i].x)*(cy-P[i].y)/(P[j].y-P[i].y)+P[i].x) c=!c; } ok=c; } }
+      if(ok){ esel.o=G.id; esel.f.add(fid); } }
+  }
+  // groups and other objects, as a whole
+  const seen=new Set();
+  for(const o of objs){ if(hidden(o)||o===G||(openGroup&&o.gid!==openGroup)) continue; const key=(!openGroup&&o.gid)?'g'+o.gid:'o'+o.id; if(seen.has(key)) continue; seen.add(key);
+    const ids=(!openGroup&&o.gid)?members(o.gid):[o.id], B=selBounds(ids); if(B.isEmpty()) continue;
+    const cs=[]; for(let i=0;i<8;i++) cs.push(sc(V3(i&1?B.max.x:B.min.x,i&2?B.max.y:B.min.y,i&4?B.max.z:B.min.z)));
+    let ok; if(cross){ const v=cs.filter(Boolean); if(!v.length) continue; const bx0=Math.min(...v.map(s=>s.x)),bx1=Math.max(...v.map(s=>s.x)),by0=Math.min(...v.map(s=>s.y)),by1=Math.max(...v.map(s=>s.y)); ok=bx0<=R.x1&&bx1>=R.x0&&by0<=R.y1&&by1>=R.y0; }
+    else ok=cs.every(inR);
+    if(ok) ids.forEach(i=>sel.add(i)); }
+  if(!eselN()) clearEsel();
+  rebuild(false);
+  const n=eselN()+new Set([...sel].map(i=>{ const o=objById(i); return o&&!openGroup&&o.gid?'g'+o.gid:'o'+i; })).size;
+  if(n) hint(`${n} item${n===1?'':'s'} selected · Delete removes them · Move, Rotate or Scale work on them`); else hint(HINTS.select);
+}
 function addObj(o,D){ snapshot(); Object.assign(o,{id:nextId++,color:o.color||DEF}); if(D){ o.q=D.q.toArray(); if(D.host) o.host=D.host; } if(openGroup) o.gid=openGroup; objs.push(o); sel=new Set([o.id]); return o; }
 
 /* rectangle & circle on any plane */

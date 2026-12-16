@@ -31,7 +31,7 @@ header select{font-size:16px;padding:0 8px}
 header .sp{flex:1}
 header label{display:flex;align-items:center;gap:6px;font-size:13px}
 header input[type=checkbox]{width:18px;height:18px;accent-color:var(--acc)}
-nav{background:var(--bar);display:flex;gap:2px;padding:0 6px 6px;overflow-x:auto;scrollbar-width:none}
+nav{background:var(--bar);display:flex;gap:2px;padding:0 6px 4px;overflow-x:auto;scrollbar-width:thin;scrollbar-color:#4a5058 transparent}
 .tb{flex:none;width:60px;height:56px;border:0;border-radius:8px;background:transparent;color:var(--barInk);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;font-size:11px;font-weight:600;white-space:nowrap}
 .tb svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .tb:hover{background:var(--bar2)}
@@ -4760,7 +4760,7 @@ class Brep{
         regions.push(this._polyRegion([[a,b,b2,a2]],vsc(vnorm(newell([a,b,b2,a2])),free&&d<0?-1:1),attrs));
         const e=this.E.get(this.edgeOf(l[i],l[j])), ep=this.E.get(this.edgeOf(l[(i+l.length-1)%l.length],l[i]));
         // side edges between two curve segments are smooth
-        if(e?.cv&&ep?.cv&&e.cv===ep.cv) softSide.add(i+':'+li);
+        if(e?.cv&&ep?.cv&&e.cv===ep.cv&&!this.C[e.cv]?.poly) softSide.add(i+':'+li);
       } }
     if(!free) this.F.delete(fid);
     else if(d>0){ F.loops=F.loops.map(l=>l.slice().reverse()); F.n=vsc(n,-1); }
@@ -5331,6 +5331,10 @@ const I={
  line:'<path d="M5 19L19 5"/><circle cx="5" cy="19" r="1.8"/><circle cx="19" cy="5" r="1.8"/>',
  rect:'<rect x="4" y="6" width="16" height="12"/>',
  circle:'<circle cx="12" cy="12" r="8"/>',
+ polygon:'<path d="M12 3l8 5v8l-8 5-8-5V8z"/>',
+ rrect:'<path d="M4 14l7-10 9 6-7 10z"/>',
+ pie:'<path d="M12 12V3a9 9 0 0 1 8.5 12z"/><path d="M12 12L4 17"/>',
+ freehand:'<path d="M3 17c3-6 5 4 8-2s5-8 10-4"/>',
  push:'<path d="M4 15h12v5H4zM16 15l4-3v5l-4 3"/><path d="M10 12V3M7 6l3-3 3 3"/>',
  offset:'<rect x="3" y="5" width="18" height="14"/><rect x="7.5" y="9" width="9" height="6"/>',
  follow:'<path d="M3 18c5 0 4-12 9-12s4 12 9 12"/><path d="M2 6h5v5H2z"/>',
@@ -5352,15 +5356,19 @@ const I={
 };
 const EYE='<svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
 const EYEOFF='<svg viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 6.1A10 10 0 0 1 12 6c6 0 10 6 10 6a17 17 0 0 1-3 3.6M6.5 7.6A17 17 0 0 0 2 12s4 7 10 7a9.6 9.6 0 0 0 4.5-1.1"/></svg>';
-const TOOLS=[['select','Select','Space'],['line','Line','L'],['arc','Arc','A'],['rect','Rectangle','R'],['circle','Circle','C'],['push','Push/Pull','P'],['offset','Offset','F'],['follow','Follow Me','W'],['move','Move','M'],['rotate','Rotate','Q'],['scale','Scale','S'],['chamfer','Chamfer','K'],['thread','Thread','J'],['paint','Paint','B'],['tape','Tape','T'],['dim','Dimension','D'],['text','Text','N'],['erase','Eraser','E'],['orbit','Orbit','O']];
+const TOOLS=[['select','Select','Space'],['line','Line','L'],['arc','Arc','A'],['rect','Rectangle','R'],['circle','Circle','C'],['polygon','Polygon',''],['rrect','Rotated rect',''],['pie','Pie',''],['freehand','Freehand',''],['push','Push/Pull','P'],['offset','Offset','F'],['follow','Follow Me','W'],['move','Move','M'],['rotate','Rotate','Q'],['scale','Scale','S'],['chamfer','Chamfer','K'],['thread','Thread','J'],['paint','Paint','B'],['tape','Tape','T'],['dim','Dimension','D'],['text','Text','N'],['erase','Eraser','E'],['orbit','Orbit','O']];
 const ACTS=[['undo','Undo','Ctrl+Z'],['redo','Redo','Ctrl+Y'],['group','Group','G'],['del','Delete','Del']];
-$('#tools').innerHTML=TOOLS.map(([id,l,k])=>`<button class="tb" data-t="${id}" aria-pressed="false" title="${l} (${k})"><svg viewBox="0 0 24 24">${I[id]}</svg>${l}</button>`).join('')
+$('#tools').innerHTML=TOOLS.map(([id,l,k])=>`<button class="tb" data-t="${id}" aria-pressed="false" title="${l}${k?' ('+k+')':''}"><svg viewBox="0 0 24 24">${I[id]}</svg>${l}</button>`).join('')
  +'<span class="sep"></span>'+ACTS.map(([id,l,k])=>`<button class="tb" data-a="${id}" title="${l} (${k})"><svg viewBox="0 0 24 24">${I[id]}</svg>${l}</button>`).join('');
 const HINTS={
  select:'Right-click for Explode, Make group and more · Drag a box to select: left to right picks what is fully inside, right to left picks what it touches · Middle-drag orbits, Shift+middle or right-drag pans · Click a face or edge to pick it · Double-click adds what touches it, triple-click picks everything connected · Click a group to select it, double-click to edit inside · Shift adds',
  line:'Click points on the ground or any face · Hover the end of another line, then move away: a dotted line shows when you line up with it, for square corners · Closing a loop makes a face · Enter, Esc or double-click stops',
  arc:'Click the start, then the end, then move to bend it and click · Type a bulge + Enter · Mix with Line (L) in one shape; click the first point to close a face',
  rect:'Click two corners on the ground or any face, or drag · Type 3, 2 + Enter for an exact size',
+ polygon:'Click the center, then a corner · Type the radius + Enter · Type 8s + Enter for 8 sides',
+ rrect:'Click two corners along one side (at any angle), then move out and click to set the width · Type lengths + Enter',
+ pie:'Click the center, then the start of the arc, then click how far round it goes (snaps every 15°) · Type a radius, then an angle in degrees',
+ freehand:'Hold the mouse button down and draw · Let go near the start to make a closed face',
  circle:'Click the center on the ground or any face, then the edge · Type a radius + Enter, or 3/16d for a diameter · Type 6s + Enter for 6 sides',
  push:'Click a face, move, then click (or drag) · Hover another face, edge or corner to stop level with it · Type a distance + Enter · Push a shape all the way through to cut a hole',
  offset:'Click a face or the end face of a solid, then move in or out · Type a distance + Enter · Push the new face in to hollow it',
@@ -5377,9 +5385,9 @@ const HINTS={
  erase:'Click objects to delete them · With a mouse, drag across several',
  orbit:'Drag to orbit · Right-drag or two fingers to pan · Scroll or pinch to zoom'
 };
-const VL={line:'Length',arc:'Bulge',rect:'Dimensions',circle:'Radius (or d…)',push:'Distance',offset:'Distance',move:'Distance',rotate:'Angle',scale:'Scale',tape:'Length',dim:'Offset'};
+const VL={polygon:'Radius',rrect:'Length / width',pie:'Radius / angle',freehand:'',line:'Length',arc:'Bulge',rect:'Dimensions',circle:'Radius (or d…)',push:'Distance',offset:'Distance',move:'Distance',rotate:'Angle',scale:'Scale',tape:'Length',dim:'Offset'};
 let tool='select', T={phase:0}, axisLock='', copyMode=false;
-const opts={ths:'mc',thz:14,thset:true,tapeLeave:'auto',showGuides:true,paint:'#c9b79c',fside:'out',falign:'above',chk:'ch',chs:0.05,che:'all',chm:'obj',thp:0.1,thd:0.06,thh:'R'};
+const opts={polyN:6,ths:'mc',thz:14,thset:true,tapeLeave:'auto',showGuides:true,paint:'#c9b79c',fside:'out',falign:'above',chk:'ch',chs:0.05,che:'all',chm:'obj',thp:0.1,thd:0.06,thh:'R'};
 
 function setTool(t){
   const keep=T.pts&&['line','arc'].includes(tool)&&['line','arc'].includes(t); if(keep){ delete T.ae; clearPreview(); } else cancelTool(); tool=t; lastOp=null; setHover(null);
@@ -5473,10 +5481,13 @@ el.addEventListener('dblclick',e=>{
 });
 controls.addEventListener('start',()=>{showSnap(null);showTip(null);});
 
-const DRAG=['rect','circle','push','offset','move','rotate','tape','scale'];
+const DRAG=['rect','circle','polygon','push','offset','move','rotate','tape','scale'];
 function onDown(){
   switch(tool){
-    case 'rect':case 'circle': T.phase?finishShape():startShape(); break;
+    case 'rect':case 'circle':case 'polygon': T.phase?finishShape():startShape(); break;
+    case 'rrect': rrClick(); break;
+    case 'pie': pieClick(); break;
+    case 'freehand': fhDown(); break;
     case 'line': lineClick(); break;
     case 'arc': arcClick(); break;
     case 'push': T.phase?finishPush():startPush(); break;
@@ -5491,6 +5502,7 @@ function onDown(){
   }
 }
 function onUp(d){
+  if(tool==='freehand'&&T.fh) return fhUp();
   if(tool==='erase'&&T.erasing){ if(!T.n){ undoStack.pop(); if(!d.moved) eraseClick(); } T={phase:0}; return rebuild(); }
   if(d.moved&&T.phase&&T.dragStart&&DRAG.includes(tool)){ onDown(); return; }
   if(d.moved){ if(tool==='select'&&!d.touch) boxSelect(d); return; }
@@ -5503,7 +5515,10 @@ function onUp(d){
 }
 function onMove(){
   switch(tool){
-    case 'rect':case 'circle': T.phase?updShape():showSnap(pointOnPlane(drawPlane())?.snap); break;
+    case 'rect':case 'circle':case 'polygon': T.phase?updShape():showSnap(pointOnPlane(drawPlane())?.snap); break;
+    case 'rrect': rrMove(); break;
+    case 'pie': pieMove(); break;
+    case 'freehand': fhMove(); break;
     case 'line': updLine(); break;
     case 'arc': updArc(); break;
     case 'push': T.phase?updPush():hoverFace(); break;
@@ -5609,6 +5624,10 @@ function updShape(){
     pLine([...pts,pts[0]],0x1f6bff); pFace(pts,D);
     const w=Math.abs(a1-a0),d=Math.abs(b1-b0); setV(fmt(w)+', '+fmt(d));
     showTip(r.snap?r.snap.k:(w>MIN&&Math.abs(w-d)<1e-6?'Square':null));
+  } else if(tool==='polygon'){
+    const n=T.seg||opts.polyN, rad=p1.distanceTo(p0), [ua,wa]=toPl(D,p1),[u0,w0]=toPl(D,p0), a0=Math.atan2(wa-w0,ua-u0), cp=[];
+    for(let i=0;i<=n;i++){ const a=a0+i/n*2*PI; cp.push(lift(D,p0.clone().addScaledVector(D.u,rad*Math.cos(a)).addScaledVector(D.w,rad*Math.sin(a)))); }
+    pLine(cp,0x1f6bff); pLine([lift(D,p0),lift(D,p1)],0x1f6bff,true); if(rad>MIN) pFace(cp.slice(0,n),D); setV(fmt(rad)); showTip(r.snap?r.snap.k:n+' sides');
   } else {
     const rad=p1.distanceTo(p0), cp=ringPts(lift(D,p0),D.u,D.w,rad);
     pLine(cp,0x1f6bff); pLine([lift(D,p0),lift(D,p1)],0x1f6bff,true);
@@ -5617,7 +5636,7 @@ function updShape(){
 }
 function finishShape(){ updShape(); if(T.p1) createShape(T.p0,T.p1,T.D); }
 function createShape(p0,p1,D,vals,seg){
-  const k=tool; let pts, r=0, n=seg||T.seg||48;
+  const k=tool; let pts, r=0, n=seg||T.seg||(k==='polygon'?opts.polyN:48);
   if(k==='rect'){
     const [a0,b0]=toPl(D,p0),[a1,b1]=toPl(D,p1); let da=a1-a0,db=b1-b0;
     if(vals){ da=(Math.sign(da)||1)*vals[0]; db=(Math.sign(db)||1)*(vals[1]??vals[0]); }
@@ -5629,10 +5648,58 @@ function createShape(p0,p1,D,vals,seg){
     pts=[]; for(let i=0;i<n;i++){ const a=a0+i/n*2*PI; pts.push(p0.clone().addScaledVector(D.u,r*Math.cos(a)).addScaledVector(D.w,r*Math.sin(a))); }
   }
   T={phase:0}; clearPreview(); showSnap(null); showTip(null);
-  geoEdit((b,L)=>{ if(k==='rect') return b.addLoop(pts.map(L)); const cv=b.cv++, c=L(p0), e=L(p0.clone().add(D.n)); b.C[cv]={c,r,n:[e[0]-c[0],e[1]-c[1],e[2]-c[2]],seg:n}; return b.addLoop(pts.map(L),{cv}); },D);
+  geoEdit((b,L)=>{ if(k==='rect') return b.addLoop(pts.map(L)); const cv=b.cv++, c=L(p0), e=L(p0.clone().add(D.n)); b.C[cv]={c,r,n:[e[0]-c[0],e[1]-c[1],e[2]-c[2]],seg:n,...(k==='polygon'?{poly:1}:{})}; return b.addLoop(pts.map(L),{cv}); },D);
   lastOp={k,geo:true,args:[p0.clone(),p1.clone(),D],seg:n,u:undoStack.length};
   hint(D.host?'Drawn on a solid object, so it sits on top. To cut into the solid, select it and Explode it (Shift+G) first.':'Face made. Type a new size + Enter to change it, or press P to pull it into a solid.');
 }
+/* Rotated rectangle: click two corners along one side, then pull out the width */
+function rrClick(){
+  if(!T.phase){ const D=drawPlane(), r=pointOnPlane(D); if(!r) return; T={phase:1,D,p0:r.p.clone()}; return; }
+  if(T.phase===1){ const r=pointOnPlane(T.D); if(!r||r.p.distanceTo(T.p0)<MIN) return; T.p1=r.p.clone(); T.phase=2; return; }
+  rrFinish();
+}
+function rrW(p){ const D=T.D, s=T.p1.clone().sub(T.p0).normalize(), perp=D.n.clone().cross(s).normalize(); return perp.multiplyScalar(p.clone().sub(T.p1).dot(perp)); }
+function rrMove(){
+  const D=T.phase?T.D:drawPlane(), r=pointOnPlane(D); showSnap(r&&r.snap); if(!r||!T.phase) return; clearPreview();
+  if(T.phase===1){ pLine([lift(D,T.p0),lift(D,r.p)],0x1f6bff); setV(fmt(r.p.distanceTo(T.p0))); return showTip('First side'); }
+  T.w=rrW(r.p); const P=[T.p0,T.p1,T.p1.clone().add(T.w),T.p0.clone().add(T.w)].map(p=>lift(D,p)); pLine([...P,P[0]],0x1f6bff); pFace(P,D); setV(fmt(T.w.length())); showTip('Width');
+}
+function rrTyped(v){
+  if(T.phase===1){ const r=pointOnPlane(T.D); const dir=(r?r.p:T.p0.clone().add(T.D.u)).clone().sub(T.p0); if(dir.lengthSq()<1e-18) return; T.p1=T.p0.clone().addScaledVector(dir.normalize(),v); T.phase=2; return; }
+  if(T.phase===2){ const w=T.w&&T.w.lengthSq()>1e-18?T.w.clone().normalize():T.D.n.clone().cross(T.p1.clone().sub(T.p0)).normalize(); T.w=w.multiplyScalar(v); return rrFinish(true); }
+  toast('Click the first corner');
+}
+function rrFinish(typed){ if(!typed){ const r=pointOnPlane(T.D); if(r) T.w=rrW(r.p); } if(!T.w||T.w.length()<MIN) return; const {p0,p1,w,D}=T, pts=[p0,p1,p1.clone().add(w),p0.clone().add(w)]; T={phase:0}; clearPreview(); showTip(null);
+  geoEdit((b,L)=>b.addLoop(pts.map(L)),D); hint('Face made. Press P to pull it into a solid.'); }
+/* Pie: center, then the start of the arc, then how far round it goes */
+function pieAng(p){ const D=T.D, v=p.clone().sub(T.c), a=Math.atan2(v.dot(D.w),v.dot(D.u)); return a; }
+function pieClick(){
+  if(!T.phase){ const D=drawPlane(), r=pointOnPlane(D); if(!r) return; T={phase:1,D,c:r.p.clone()}; return; }
+  if(T.phase===1){ const r=pointOnPlane(T.D); if(!r||r.p.distanceTo(T.c)<MIN) return; T.s=r.p.clone(); T.R=r.p.distanceTo(T.c); T.a0=pieAng(r.p); T.sw=0; T.last=T.a0; T.phase=2; return; }
+  pieFinish();
+}
+function pieMove(){
+  const D=T.phase?T.D:drawPlane(), r=pointOnPlane(D); showSnap(r&&r.snap); if(!r||!T.phase) return; clearPreview();
+  if(T.phase===1){ pLine([lift(D,T.c),lift(D,r.p)],0x1f6bff); setV(fmt(r.p.distanceTo(T.c))); return showTip('Radius'); }
+  const a=pieAng(r.p); let d=a-T.last; while(d>PI) d-=2*PI; while(d<-PI) d+=2*PI; T.sw+=d; T.last=a; if(Math.abs(T.sw)>2*PI) T.sw=Math.sign(T.sw)*2*PI;
+  let deg=T.sw*180/PI; if(Math.abs(deg-Math.round(deg/15)*15)<2) T.sw=Math.round(deg/15)*15*PI/180;
+  const P=piePts().map(p=>lift(D,p)); pLine([lift(D,T.c),...P,lift(D,T.c)],0x1f6bff); if(P.length>1) pFace([lift(D,T.c),...P],D); setV((Math.abs(T.sw)*180/PI).toFixed(1)+'°'); showTip(Math.abs(T.sw*180/PI).toFixed(1)+'°');
+}
+function piePts(){ const D=T.D, n=Math.max(2,Math.ceil(Math.abs(T.sw)/(2*PI)*48)), out=[]; for(let i=0;i<=n;i++){ const a=T.a0+T.sw*i/n; out.push(T.c.clone().addScaledVector(D.u,T.R*Math.cos(a)).addScaledVector(D.w,T.R*Math.sin(a))); } return out; }
+function pieTyped(v){ if(T.phase===1){ const r=pointOnPlane(T.D), dir=(r?r.p:T.c.clone().add(T.D.u)).clone().sub(T.c); if(dir.lengthSq()<1e-18) return; T.s=T.c.clone().addScaledVector(dir.normalize(),Math.abs(v)); T.R=Math.abs(v); T.a0=pieAng(T.s); T.sw=0; T.last=T.a0; T.phase=2; return; }
+  if(T.phase===2){ T.sw=(T.sw<0?-1:1)*Math.min(360,Math.abs(v))*PI/180; return pieFinish(); } toast('Click the center first'); }
+function pieFinish(){ if(Math.abs(T.sw)<1e-3) return; const {c,D}=T, P=piePts(), full=Math.abs(Math.abs(T.sw)-2*PI)<1e-9; T={phase:0}; clearPreview(); showTip(null);
+  geoEdit((b,L)=>{ const cv=b.cv++; b.C[cv]={arc:1}; if(full){ P.pop(); return b.addLoop(P.map(L),{cv}); } b.addPath(P.map(L),{cv}); b.addEdge(L(c),L(P[0])); return b.addEdge(L(P.at(-1)),L(c)); },D);
+  hint('Pie made. Press P to pull it into a solid.'); }
+/* Freehand: hold the button down and draw; finishing near the start closes it into a face */
+function fhDown(){ const D=drawPlane(), r=pointOnPlane(D); if(!r) return; T={phase:1,fh:true,D,pts:[r.p.clone()],sx:mx,sy:my}; }
+function fhMove(){ const D=T.fh?T.D:drawPlane(), r=pointOnPlane(D); if(!T.fh){ showSnap(r&&r.snap); return; } if(!r||!down) return;
+  if(Math.hypot(mx-T.lx,my-T.ly)<6) return; T.lx=mx; T.ly=my; T.pts.push(r.p.clone()); clearPreview(); pLine(T.pts.map(p=>lift(D,p)),0x1f6bff); showTip(Math.hypot(mx-T.sx,my-T.sy)<14&&T.pts.length>5?'Close':null); }
+function fhUp(){ const {pts,D}=T, closed=Math.hypot(mx-T.sx,my-T.sy)<14&&pts.length>5; T={phase:0}; clearPreview(); showTip(null); if(pts.length<2) return;
+  if(closed) pts.pop();
+  geoEdit((b,L)=>{ const cv=b.cv++; b.C[cv]={arc:1}; return closed?b.addLoop(pts.map(L),{cv}):b.addPath(pts.map(L),{cv}); },D);
+  hint(closed?'Closed shape made into a face. Press P to pull it.':'Freehand line drawn. Finish where you started to make a face.'); }
+
 /* change the shape just drawn (typed size or sides) */
 function redoShape(vals,seg){ if(lastOp.u!==undoStack.length) return toast('Draw a new shape to type its size'); setState(undoStack.pop()); const [p0,p1,D]=lastOp.args; createShape(p0,p1,D,vals,seg||lastOp.seg); }
 
@@ -6566,6 +6633,8 @@ function applyVCB(str){
   if(tool==='arc'){ const h=parseLen(str); if(!isFinite(h)) return toast('Type the bulge as a distance'); if(T.ae){ T.bulge=(T.bulge<0?-1:1)*Math.abs(h); return commitArc(); } return toast('Click the start and end of the arc first'); }
   const arr=str.match(/^(?:[x*]\s*(\d+)|(\d+)\s*x)$/i), div=str.match(/^\/\s*(\d+)$/);
   if(tool==='move'&&(arr||div)) return makeArray(+(arr?(arr[1]||arr[2]):div[1]),!!div);
+  if(tool==='polygon'&&/^\d+\s*s$/i.test(str)){ const n=Math.max(3,Math.min(96,parseInt(str))); opts.polyN=n; if(T.phase){T.seg=n;toast(n+' sides');} else if(lastOp?.k==='polygon'&&lastOp.geo) redoShape(null,n); else toast('Next polygon: '+n+' sides'); return; }
+  if(tool==='rrect'||tool==='pie'){ const v=tool==='pie'&&T.phase===2?parseFloat(str):parseLen(str); if(!isFinite(v)) return toast('Couldn’t read that value'); return tool==='rrect'?rrTyped(Math.abs(v)):pieTyped(v); }
   if(tool==='circle'&&/^\d+\s*s$/i.test(str)){ const n=Math.max(3,Math.min(96,parseInt(str))); if(T.phase){T.seg=n;toast(n+' sides');} else if(lastOp?.k==='circle'&&lastOp.geo){ redoShape(null,n); } else if(lastOp?.k==='circle'){ const o=objById(lastOp.id); if(o){snapshot();o.seg=n;rebuild();} } else { T.seg=n; toast('Next circle: '+n+' sides'); } return; }
   if(tool==='dim'){ const v=parseLen(str); if(!isFinite(v)) return toast('Type the offset as a distance'); if(T.dB){ const d=(T.off&&T.off.lengthSq()>1e-12?T.off.clone().normalize():dimPerp(T.dA,T.dB)).multiplyScalar(Math.abs(v)); T.off=d; return commitDim(); } return toast('Click the two points to measure first'); }
   if(tool==='scale'){ if(!T.sc) return toast('Click an object first'); return scaleTyped(str); }
@@ -6587,10 +6656,10 @@ function applyVCB(str){
   if(!v.length||v.some(n=>!isFinite(n))) return toast('Couldn’t read that value');
   const a=Math.abs(v[0]);
   switch(tool){
-    case 'rect': case 'circle':
+    case 'rect': case 'circle': case 'polygon':
       if(T.phase) createShape(T.p0,T.p1||T.p0,T.D,v.map(Math.abs));
       else if(lastOp?.geo&&lastOp.k===tool) redoShape(v.map(Math.abs));
-      else if(lastOp&&(lastOp.k==='rect'||lastOp.k==='circle')){ const o=objById(lastOp.id); if(!o) return; snapshot();
+      else if(lastOp&&(lastOp.k==='rect'||lastOp.k==='circle')&&lastOp.id){ const o=objById(lastOp.id); if(!o) return; snapshot();
         if(lastOp.k==='rect'){ const L=lastOp, da=L.sa*a, db=L.sb*Math.abs(v[1]??v[0]); o.w=Math.abs(da); o.d=Math.abs(db); setP(o,fromPl(L.D,L.a0+da/2,L.b0+db/2)); } else o.r=a;
         rebuild(); }
       break;
@@ -6813,6 +6882,7 @@ function act(a){
     case 'r90': return rotSel('y',90); case 'tx90': return rotSel('x',90); case 'tz90': return rotSel('z',90);
   }
 }
+$('#tools').addEventListener('wheel',e=>{ const n=e.currentTarget; if(Math.abs(e.deltaY)>Math.abs(e.deltaX)&&n.scrollWidth>n.clientWidth){ n.scrollLeft+=e.deltaY; e.preventDefault(); } },{passive:false});
 $('#tools').addEventListener('click',e=>{ const b=e.target.closest('button'); if(!b) return; b.dataset.t?setTool(b.dataset.t):act(b.dataset.a); });
 $('#locks').addEventListener('click',e=>{ const b=e.target.closest('button'); if(!b) return; if(b.id==='cpy'){ copyMode=!copyMode; b.setAttribute('aria-pressed',copyMode); } else if(b.id==='fin') finishPath(); else { setLock(b.dataset.l); if(tool==='rotate') renderPanel(); } });
 $('#bOL').onclick=()=>{ const on=document.body.classList.toggle('olopen'); $('#bOL').setAttribute('aria-pressed',on); };

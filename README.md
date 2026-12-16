@@ -48,6 +48,7 @@ Connect this repository in Cloudflare Pages with **no build command** and **buil
 
 Everything you draw is loose edges and faces until you group it:
 
+- Drawing tools: Line, Arc, Rectangle, Rotated Rectangle, Circle, Polygon (type 8s for 8 sides), Pie and Freehand.
 - While drawing lines, ends you hover are remembered: a dotted guide shows when the cursor lines up with one along an axis, and the line snaps perpendicular or parallel to the last edge, so square corners are easy.
 - Lines that close a flat loop make a face; a line across a face splits it; a loop inside a face makes a hole.
 - Left-drag a box to select: left to right picks what's fully inside, right to left picks anything it touches (groups as a whole). Middle-drag orbits, Shift+middle or right-drag pans, the wheel zooms; the left button only orbits with the Orbit tool.

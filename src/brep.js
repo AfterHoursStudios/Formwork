@@ -386,7 +386,7 @@ class Brep{
         regions.push(this._polyRegion([[a,b,b2,a2]],vsc(vnorm(newell([a,b,b2,a2])),free&&d<0?-1:1),attrs));
         const e=this.E.get(this.edgeOf(l[i],l[j])), ep=this.E.get(this.edgeOf(l[(i+l.length-1)%l.length],l[i]));
         // side edges between two curve segments are smooth
-        if(e?.cv&&ep?.cv&&e.cv===ep.cv) softSide.add(i+':'+li);
+        if(e?.cv&&ep?.cv&&e.cv===ep.cv&&!this.C[e.cv]?.poly) softSide.add(i+':'+li);
       } }
     if(!free) this.F.delete(fid);
     else if(d>0){ F.loops=F.loops.map(l=>l.slice().reverse()); F.n=vsc(n,-1); }

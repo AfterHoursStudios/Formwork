@@ -66,6 +66,7 @@ Everything you draw is loose edges and faces until you group it:
 - Right-click opens a menu like SketchUp's: Explode, Edit group, Make group, Make component, Hide, Erase, Soften/Hide edges, Intersect faces.
 - Make Group (G) wraps the selection into a group; Explode (Shift+G) puts a group's geometry back. Explode also turns older solid objects (and imported meshes) into editable edges and faces.
 - Offset, Scale, Follow Me, Chamfer/Round and Thread all work on loose geometry: Follow Me sweeps a face along picked edges (or along a face's border, or the line you click), Chamfer and Round cut one edge or a whole rim of a closed solid, and Thread replaces a loose cylinder with a threaded one.
+- Solid tools on groups: Union, Subtract, Intersect, Outer shell, Trim (the first solid cuts the others and stays) and Split (two solids become each minus the other plus the overlap); also in the right-click menu.
 - Union, Subtract and Intersect take groups; the result comes back as an editable group. 3D export keeps each face's paint.
 - Thread turns a loose cylinder into a light, editable threaded cylinder inside a group (double-click the group to change the size or pitch).
 - Edges can be softened (smooth shading, no line) or hidden; Shift+H shows hidden edges again. Intersect faces adds edges where picked faces cut through other faces, and Intersect with model does the same for a group against the loose geometry.

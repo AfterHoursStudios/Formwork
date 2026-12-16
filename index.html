@@ -5500,6 +5500,7 @@ function openCtx(x,y){
     else if(solid) items.push(['ungroup','Explode into edges and faces']);
     if(grp&&!groups.find(x=>x.id===grp.gid)?.cid) items.push(['comp','Make component']);
     if(objsSel.length>1&&!grp) items.push(['group','Make group']);
+    { const ks=new Set(objsSel.filter(solidLike).map(o=>o.gid||'o'+o.id)); if(ks.size>=2) items.push(['union','Union'],['subtract','Subtract'],['intersect','Intersect'],['shell','Outer shell'],['trim','Trim'],['split','Split']); }
     items.push(['flipx','Flip along red'],['flipz','Flip along green'],['flipy','Flip along blue'],['hide','Hide'],['-'],['del','Erase']); }
   if(openGroup) items.push(['-'],['closegrp','Close group']);
   items.push(['-'],['showall','Unhide all']); if(axesS) items.push(['resetaxes','Reset axes']);
@@ -6477,6 +6478,27 @@ function threadSelected(){
 }
 
 /* booleans, groups, transforms */
+/* a CSG result as an editable group of edges and faces, painted like the solid it came from */
+function geoResult(m,a,name){ const gid=nextGid++; groups.push({id:gid,name:name||a.name||'Group '+(groups.length+1)});
+  const nb=Brep.fromTriangles(m.tri.map((v,i)=>v+[m.x,m.y,m.z][i%3])); const paint=isGeo(a)?null:a.mat?{m:a.mat}:a.color!==DEF?{c:a.color}:null; if(paint) for(const f of nb.F.values()) Object.assign(f,paint);
+  const no={id:nextId++,type:'geo',x:0,y:0,z:0,h:0,q:[0,0,0,1],color:isGeo(a)?a.color:DEF,b:nb,gid}; if(isGeo(a)&&a.mat) no.mat=a.mat; objs.push(no); return no; }
+/* SketchUp's other solid tools: Trim (the first solid cuts the others and stays), Split (two solids become their three pieces) */
+function solidTool(op){
+  const list=[...sel].map(objById).filter(solidLike); const ids=new Set();
+  const uniq=list.filter(o=>{ const k=o.gid||'o'+o.id; if(ids.has(k)) return false; ids.add(k); return true; });
+  if(uniq.length<2) return toast('Select two or more solids (groups)');
+  busy(async()=>{
+    if(op==='trim'){ const [a,...rest]=uniq, made=[]; const outs=[];
+      for(const b of rest){ const m=meshFrom(await csgRun(worldGeom(b),[worldGeom(a)],'sub')); outs.push([b,m]); }
+      snapshot(); for(const [b,m] of outs){ objs=objs.filter(o=>o!==b); if(m) made.push(geoResult(m,b,b.gid?groups.find(g=>g.id===b.gid)?.name:b.name).id); }
+      sel=new Set([a.id,...made]); prune(); rebuild(); return toast(`Trimmed ${rest.length} solid${rest.length===1?'':'s'} with the first one`); }
+    if(op==='split'){ if(uniq.length!==2) return toast('Split works on exactly two solids'); const [a,b]=uniq, A=worldGeom(a), B=worldGeom(b);
+      const ab=meshFrom(await csgRun(A,[B],'sub')), ba=meshFrom(await csgRun(B,[A],'sub')), both=meshFrom(await csgRun(A,[B],'int'));
+      if(!both) return toast('Those solids don’t overlap, so there’s nothing to split');
+      snapshot(); objs=objs.filter(o=>o!==a&&o!==b); const made=[]; if(ab) made.push(geoResult(ab,a).id); if(ba) made.push(geoResult(ba,b).id); made.push(geoResult(both,a,'Overlap').id);
+      sel=new Set(made); prune(); rebuild(); return toast(`Split into ${made.length} pieces`); }
+  });
+}
 function boolean(op){
   const list=[...sel].map(objById).filter(solidLike);
   if(list.length<2) return toast('Select two or more solids');
@@ -6893,7 +6915,7 @@ function renderPanel(){
   const xf=`<h3>Turn & tilt 90°</h3><div class="acts"><button class="btn" data-a="r90">Turn (blue)</button><button class="btn" data-a="tx90">Tilt red</button><button class="btn" data-a="tz90">Tilt green</button></div><div class="acts"><button class="btn" data-a="dup">Duplicate</button><button class="btn" data-a="flipx">Flip red</button><button class="btn" data-a="flipz">Flip green</button></div>${inp('scl','Scale %','100')}`;
   if(wholeGroup){
     const nc=copiesOf(wholeGroup), hasGeo=list.some(isGeo);
-    h+=`<h2>${wholeGroup.cid?'Component':'Group'}</h2><div class="row"><label for="gname">Name</label><input id="gname" value="${esc(wholeGroup.name)}"></div><!--TAG--><p class="muted">${list.length} objects${wholeGroup.cid?` · ${nc} linked cop${nc===1?'y':'ies'} · edit inside any copy to change them all`:''}</p>${sw('', 'obj')}${list.filter(isSolid).length>1?`<h3>Combine</h3><div class="acts"><button class="btn" data-a="union">Union</button><button class="btn" data-a="subtract">Subtract</button><button class="btn" data-a="intersect">Intersect</button></div>`:''}<div class="acts"><button class="btn" data-a="open">Edit inside</button>${wholeGroup.cid?'<button class="btn" data-a="unique">Make unique</button><button class="btn" data-a="ungroup">Explode</button>':'<button class="btn" data-a="comp">Make component</button><button class="btn" data-a="ungroup">Explode</button>'}<button class="btn" data-a="hide">Hide</button>${hasGeo?'<button class="btn" data-a="intersect-grp" title="Add edges in the loose geometry where this group cuts through it">Intersect with model</button>':''}</div>${xf}<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
+    h+=`<h2>${wholeGroup.cid?'Component':'Group'}</h2><div class="row"><label for="gname">Name</label><input id="gname" value="${esc(wholeGroup.name)}"></div><!--TAG--><p class="muted">${list.length} objects${wholeGroup.cid?` · ${nc} linked cop${nc===1?'y':'ies'} · edit inside any copy to change them all`:''}</p>${sw('', 'obj')}${list.filter(isSolid).length>1?`<h3>Combine</h3><div class="acts"><button class="btn" data-a="union">Union</button><button class="btn" data-a="subtract">Subtract</button><button class="btn" data-a="intersect">Intersect</button><button class="btn" data-a="shell" title="Join into one solid, keeping only the outside">Outer shell</button><button class="btn" data-a="trim" title="The first selected solid cuts the others and stays">Trim</button><button class="btn" data-a="split" title="Two solids become their three pieces: each one minus the other, and the overlap">Split</button></div>`:''}<div class="acts"><button class="btn" data-a="open">Edit inside</button>${wholeGroup.cid?'<button class="btn" data-a="unique">Make unique</button><button class="btn" data-a="ungroup">Explode</button>':'<button class="btn" data-a="comp">Make component</button><button class="btn" data-a="ungroup">Explode</button>'}<button class="btn" data-a="hide">Hide</button>${hasGeo?'<button class="btn" data-a="intersect-grp" title="Add edges in the loose geometry where this group cuts through it">Intersect with model</button>':''}</div>${xf}<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
   } else if(list.length===1){
     const o=list[0], F=[];
     if(o.type==='box') F.push(['w','Width'],['d','Depth']);
@@ -6909,7 +6931,7 @@ function renderPanel(){
      +`<div class="acts">${o.type!=='path'&&o.type!=='img'&&!isGeo(o)?'<button class="btn" data-a="ungroup" title="Turn it into edges and faces you can edit one by one (Shift+G)">Explode</button>':''}${o.h<FLAT&&o.type!=='path'&&!isGeo(o)?'<button class="btn pri" data-a="push">Push/Pull</button>':''}${o.ed?'<button class="btn" data-a="noed">Remove edge</button>':''}${o.th?`<button class="btn" data-a="hand">${o.th.hand==='L'?'Left':'Right'}-hand ⇄</button><button class="btn" data-a="noth">Remove thread</button>`:''}<button class="btn" data-a="group">Make group</button><button class="btn" data-a="comp">Make component</button><button class="btn" data-a="hide">Hide</button></div>`+xf+`<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
   } else if(list.length>1){
     const ns=list.filter(solidLike).length;
-    h+=`<h2>${list.length} objects</h2><!--TAG-->${ns>1?`<p class="muted">Union joins solids, Subtract cuts the others out of the first one you picked, Intersect keeps only the overlap.</p><div class="acts"><button class="btn pri" data-a="union">Union</button><button class="btn pri" data-a="subtract">Subtract</button><button class="btn pri" data-a="intersect">Intersect</button></div>`:''}${sw('', 'obj')}<div class="acts"><button class="btn" data-a="group">Make group</button><button class="btn" data-a="comp">Make component</button>${gids.length?'<button class="btn" data-a="ungroup">Explode</button>':''}<button class="btn" data-a="hide">Hide</button></div>${xf}<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
+    h+=`<h2>${list.length} objects</h2><!--TAG-->${ns>1?`<p class="muted">Union joins solids, Subtract cuts the others out of the first one you picked, Intersect keeps only the overlap.</p><div class="acts"><button class="btn pri" data-a="union">Union</button><button class="btn pri" data-a="subtract">Subtract</button><button class="btn pri" data-a="intersect">Intersect</button><button class="btn" data-a="shell" title="Join into one solid, keeping only the outside">Outer shell</button><button class="btn" data-a="trim" title="The first selected solid cuts the others and stays">Trim</button><button class="btn" data-a="split" title="Two solids become their three pieces: each one minus the other, and the overlap">Split</button></div>`:''}${sw('', 'obj')}<div class="acts"><button class="btn" data-a="group">Make group</button><button class="btn" data-a="comp">Make component</button>${gids.length?'<button class="btn" data-a="ungroup">Explode</button>':''}<button class="btn" data-a="hide">Hide</button></div>${xf}<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
   } else if(eselN()){
     h+=geoPanel();
   } else if(!h){
@@ -6979,6 +7001,7 @@ function act(a){
     case 'soften': return geoEdgeFlag('soft'); case 'hideedges': return geoEdgeFlag('hid');
     case 'intersect-geo': { const o=objById(esel.o); return o&&geoIntersect(o,[...esel.f]); }
     case 'intersect-grp': { const gm=[...sel].map(objById).filter(isGeo); const L=objs.find(x=>isGeo(x)&&!x.gid); if(!gm.length) return; if(!L) return toast('There’s no loose geometry for it to cut'); const extra=[]; for(const x of gm){ const tb=x.b.clone(); tb.transformAll(p=>loc(L,wld(x,p))); for(const f of tb.F.keys()) extra.push({...tb._region(f),ext:true}); } snapshot(); const n=L.b.intersectFaces([...L.b.F.keys()],extra,true); rebuild(); return toast(n?'Added edges in the loose geometry where the group cuts it':'The group doesn’t cut through any loose faces'); }
+    case 'shell': return boolean('union'); case 'trim': return solidTool('trim'); case 'split': return solidTool('split');
     case 'group': return makeGroup(); case 'comp': return makeComponent(); case 'unique': return makeUnique(); case 'ungroup': return ungroup(); case 'showall': return showAll();
     case 'hide': return ids.length?setHidden(ids,true):toast('Select something to hide');
     case 'open': { const o=objById(ids[0]); openGroup=o.gid; sel=new Set([o.id]); rebuild(false); return hint(editHint(o.gid)); }

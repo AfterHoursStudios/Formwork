@@ -5371,7 +5371,7 @@ const HINTS={
  chamfer:'Set chamfer or round and the size in the panel · Click a solid for all its edges, or hover one edge until it lights up and click it',
  thread:'Set pitch and depth in the panel, then click a cylinder · Subtract a threaded cylinder from a solid to tap a hole',
  paint:'Pick a color or a material (wood, brick, glass…) in the panel, then click objects',
- tape:'Click two points to measure the distance between them · Choose in the panel whether to leave a guide point or guide line',
+ tape:'Click an edge or axis and move away for a parallel guide line · Click a point for a guide point · Type a distance + Enter',
  text:'Click a point on the model, then click where the label goes · Type the text in the panel',
  dim:'Click two points, then move out and click to place the dimension · Type an offset + Enter · Click a label to select it, Delete removes it',
  erase:'Click objects to delete them · With a mouse, drag across several',
@@ -5379,7 +5379,7 @@ const HINTS={
 };
 const VL={line:'Length',arc:'Bulge',rect:'Dimensions',circle:'Radius (or d…)',push:'Distance',offset:'Distance',move:'Distance',rotate:'Angle',scale:'Scale',tape:'Length',dim:'Offset'};
 let tool='select', T={phase:0}, axisLock='', copyMode=false;
-const opts={ths:'mc',thz:14,thset:true,tapeLeave:'pt',showGuides:true,paint:'#c9b79c',fside:'out',falign:'above',chk:'ch',chs:0.05,che:'all',chm:'obj',thp:0.1,thd:0.06,thh:'R'};
+const opts={ths:'mc',thz:14,thset:true,tapeLeave:'auto',showGuides:true,paint:'#c9b79c',fside:'out',falign:'above',chk:'ch',chs:0.05,che:'all',chm:'obj',thp:0.1,thd:0.06,thh:'R'};
 
 function setTool(t){
   const keep=T.pts&&['line','arc'].includes(tool)&&['line','arc'].includes(t); if(keep){ delete T.ae; clearPreview(); } else cancelTool(); tool=t; lastOp=null; setHover(null);
@@ -5495,7 +5495,9 @@ function clickSelect(shift){
   if(o&&openGroup&&o.gid!==openGroup){ openGroup=null; hint(HINTS.select); }
   if(o&&g&&g.o===o&&geoEditable(o)) return geoClick(o,g,shift);
   clearEsel();
-  if(!o){ if(!shift){ sel.clear(); if(openGroup){openGroup=null; hint(HINTS.select);} } }
+  const gu=!o&&guideUnder(); selGuide=gu?gu.id:null; renderGuides();
+  if(gu){ sel.clear(); hint('Guide selected · Delete removes it'); }
+  else if(!o){ if(!shift){ sel.clear(); if(openGroup){openGroup=null; hint(HINTS.select);} } }
   else {
     if(openGroup&&o.gid!==openGroup){ openGroup=null; hint(HINTS.select); }
     const ids=idsFor(o);
@@ -5514,8 +5516,9 @@ function paintClick(){
 function removeHit(){ const g=pickGeo(); if(g&&geoEditable(g.o)){ if(g.k!=='e') return false; g.o.b.deleteEdges(curveOf(g.o.b,g.id)); clearEsel(); return true; }
   const h=pickAny(); if(!h) return false; const ids=new Set(idsFor(objById(h.object.userData.id))); objs=objs.filter(o=>!ids.has(o.id)); prune(); return true; }
 function eraseHover(){ if(removeHit()){ T.n++; rebuild(false,false); } }
-function eraseClick(){ if(!pickAny()&&!pickGeo()) return; snapshot(); removeHit(); rebuild(); }
+function eraseClick(){ if(!pickAny()&&!pickGeo()){ const gu=guideUnder(); if(gu){ snapshot(); guides=guides.filter(g=>g!==gu); renderGuides(); persist(); toast('Guide deleted'); } return; } snapshot(); removeHit(); rebuild(); }
 function delSel(){
+  if(selGuide!=null&&!eselN()&&!sel.size){ snapshot(); guides=guides.filter(g=>g.id!==selGuide); selGuide=null; renderGuides(); persist(); renderPanel(); return toast('Guide deleted'); }
   if(!eselN()&&!sel.size) return toast('Select something to delete'); snapshot();
   if(eselN()){ const o=objById(esel.o); if(o){ o.b.deleteEdges([...esel.e]); o.b.deleteFaces([...esel.f].filter(f=>o.b.F.has(f))); } clearEsel(); }
   if(sel.size){ objs=objs.filter(o=>!sel.has(o.id)); sel.clear(); prune(); }
@@ -6432,17 +6435,30 @@ function renderGuides(){
   const pts=[], mat=()=>new THREE.LineBasicMaterial({color:0xd97706,transparent:true,opacity:.85,depthTest:false});
   for(const g of guides){
     const a=V3(...g.p);
+    if(g.id===selGuide){ const l=new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(g.t==='pt'?[a.clone().add(V3(-.1,0,0)),a.clone().add(V3(.1,0,0)),a.clone().add(V3(0,0,-.1)),a.clone().add(V3(0,0,.1))]:[a.clone().addScaledVector(V3(...g.d),-300),a.clone().addScaledVector(V3(...g.d),300)]),new THREE.LineBasicMaterial({color:0x1f6bff,depthTest:false})); l.renderOrder=998; guidesG.add(l); continue; }
     if(g.t==='pt'){ const k=0.06; for(const v of [V3(k,0,0),V3(0,k,0),V3(0,0,k)]) pts.push(a.clone().sub(v),a.clone().add(v)); }
     else { const u=V3(...g.d), l=new THREE.Line(new THREE.BufferGeometry().setFromPoints([a.clone().addScaledVector(u,-300),a.clone().addScaledVector(u,300)]),new THREE.LineDashedMaterial({color:0xd97706,dashSize:.12,gapSize:.08,transparent:true,opacity:.7})); l.computeLineDistances(); guidesG.add(l); }
   }
   if(pts.length){ const l=new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts),mat()); l.renderOrder=997; guidesG.add(l); }
 }
+let selGuide=null;
+/* the guide under the cursor (for selecting and erasing) */
+function guideUnder(){ if(!opts.showGuides) return null; const r=vp.getBoundingClientRect(); let best=null,bd=7;
+  for(const g of guides){ let p; if(g.t==='pt') p=V3(...g.p); else { const a=V3(...g.p),u=V3(...g.d), t=rayLineParam(a,u); if(t==null) continue; p=a.addScaledVector(u,t); }
+    const sp=toScreen(p,r); if(sp.z>1) continue; const d=Math.hypot(sp.x-mx,sp.y-my); if(d<bd){ bd=d; best=g; } }
+  return best; }
 function guideSnap(){
   if(!opts.showGuides) return null; const r=vp.getBoundingClientRect(); let best=null,bd=10;
+  // where two guide lines cross
+  const L=guides.filter(g=>g.t==='line');
+  for(let i=0;i<L.length;i++) for(let j=i+1;j<L.length;j++){ const a=V3(...L[i].p),u=V3(...L[i].d),c=V3(...L[j].p),v=V3(...L[j].d), w=a.clone().sub(c), b=u.dot(v), den=1-b*b; if(den<1e-9) continue;
+    const s1=(b*v.dot(w)-u.dot(w))/den, s2=(v.dot(w)-b*u.dot(w))/den, P=a.clone().addScaledVector(u,s1), Q2=c.clone().addScaledVector(v,s2); if(P.distanceTo(Q2)>1e-6) continue;
+    const sp=toScreen(P,r); if(sp.z>1) continue; const d=Math.hypot(sp.x-mx,sp.y-my); if(d<14&&d<bd+4){ bd=d-4; best={p:P,k:'Guide intersection',id:-1}; } }
+  if(best) return best;
   for(const g of guides){ if(g.t!=='line') continue; const a=V3(...g.p),u=V3(...g.d), s2=rayLineParam(a,u); if(s2===null) continue; const p=a.clone().addScaledVector(u,s2), sp=toScreen(p,r); if(sp.z>1) continue; const d=Math.hypot(sp.x-mx,sp.y-my); if(d<bd){bd=d;best={p,k:'On guide',id:-1};} }
   return best;
 }
-function addGuide(g){ snapshot(); g.id=guides.reduce((m,x)=>Math.max(m,x.id),0)+1; guides.push(g); renderGuides(); persist(); }
+function addGuide(g){ snapshot(); g.id=guides.reduce((m,x)=>Math.max(m,x.id),0)+1; guides.push(g); renderGuides(); persist(); renderPanel(); }
 
 /* text notes */
 const notesG=new THREE.Group(); scene.add(notesG);
@@ -6474,16 +6490,40 @@ function updText(){
 }
 
 /* tape measure */
-function startTape(){ const r=point3D(); if(!r) return; clearPreview(); showDim(null); T={phase:1,dragStart:true,p0:r.p}; }
+/* Tape measure, SketchUp style: start on an edge (or an axis) and move away to place a guide line parallel to it;
+   start on a point to place a guide point. Type a distance to set it exactly. */
+function axisUnder(){ const r=vp.getBoundingClientRect(); let best=null,bd=8;
+  for(const [k,u] of Object.entries(AX)){ const t=rayLineParam(V3(),u); if(t==null) continue; const p=u.clone().multiplyScalar(t), sp=toScreen(p,r); if(sp.z>1) continue; const d=Math.hypot(sp.x-mx,sp.y-my); if(d<bd){ bd=d; best={p,dir:u.clone(),k}; } }
+  return best; }
+function startTape(){
+  let r=point3D(), dir=null, k=null;
+  if(r?.snap?.dir){ dir=r.snap.dir.clone().normalize(); k='edge'; }
+  else if(!r?.snap){ const a=axisUnder(); if(a){ r={p:a.p,snap:null}; dir=a.dir; k=AXN[a.k]+' axis'; } }
+  if(!r) return; clearPreview(); showDim(null);
+  T={phase:1,dragStart:true,p0:r.p,edge:opts.tapeLeave==='auto'&&dir?dir:null,from:k};
+  if(T.edge) hint('Move away from the '+k+' to place a guide line parallel to it · Type a distance + Enter');
+}
 function updTape(){
   const r=point3D(); showSnap(r&&r.snap); if(!T.phase||!r) return;
-  clearPreview(); pLine([T.p0,r.p],0x15181c,true);
-  T.p1=r.p.clone(); const d=T.p0.distanceTo(r.p); setV(fmt(d)); showDim(T.p0.clone().add(r.p).multiplyScalar(.5),fmt(d));
+  clearPreview(); T.p1=r.p.clone();
+  if(T.edge){ const v=r.p.clone().sub(T.p0); v.addScaledVector(T.edge,-v.dot(T.edge)); T.off=v; const q=T.p0.clone().add(v);
+    pLine([T.p0,q],0x15181c,true); pLine([q.clone().addScaledVector(T.edge,-50),q.clone().addScaledVector(T.edge,50)],0xd97706,true);
+    setV(fmt(v.length())); showDim(T.p0.clone().add(q).multiplyScalar(.5),fmt(v.length())); showTip('Guide parallel to the '+T.from); return; }
+  pLine([T.p0,r.p],0x15181c,true); const d=T.p0.distanceTo(r.p); setV(fmt(d)); showDim(T.p0.clone().add(r.p).multiplyScalar(.5),fmt(d));
   showTip(r.snap?r.snap.k:null);
 }
-function finishTape(){ updTape(); const a=T.p0,b=T.p1; T={phase:0}; showSnap(null); showTip(null);
+function finishTape(typed){
+  if(typed==null) updTape(); const a=T.p0; T.phase=0; showSnap(null); showTip(null); showDim(null); clearPreview(); hint(HINTS.tape);
+  if(T.edge){ let v=T.off; if(typed!=null){ v=(v&&v.lengthSq()>1e-18?v.clone().normalize():new THREE.Vector3().crossVectors(T.edge,AX[Math.abs(T.edge.y)>0.9?'x':'y']).normalize()).multiplyScalar(typed); }
+    const e=T.edge; T={phase:0}; if(!v||v.length()<MIN) return; addGuide({t:'line',p:a.clone().add(v).toArray().map(r5),d:e.toArray().map(r5)});
+    lastOp={k:'tape',gid:guides.at(-1).id,a,edge:e,off:v.clone()}; return toast('Guide line placed '+fmt(v.length())+' away'); }
+  let b=T.p1; if(typed!=null&&b&&b.distanceTo(a)>1e-9) b=a.clone().addScaledVector(b.clone().sub(a).normalize(),typed);
+  T={phase:0};
   if(!b||a.distanceTo(b)<MIN||opts.tapeLeave==='none') return;
-  if(opts.tapeLeave==='pt') addGuide({t:'pt',p:b.toArray().map(r5)}); else addGuide({t:'line',p:a.toArray().map(r5),d:b.clone().sub(a).normalize().toArray().map(r5)}); }
+  if(opts.tapeLeave==='line') addGuide({t:'line',p:a.toArray().map(r5),d:b.clone().sub(a).normalize().toArray().map(r5)});
+  else addGuide({t:'pt',p:b.toArray().map(r5)});
+  lastOp={k:'tape',gid:guides.at(-1).id,a,dir:b.clone().sub(a).normalize()};
+}
 
 /* typed measurements */
 function applyVCB(str){
@@ -6495,6 +6535,12 @@ function applyVCB(str){
   if(tool==='circle'&&/^\d+\s*s$/i.test(str)){ const n=Math.max(3,Math.min(96,parseInt(str))); if(T.phase){T.seg=n;toast(n+' sides');} else if(lastOp?.k==='circle'&&lastOp.geo){ redoShape(null,n); } else if(lastOp?.k==='circle'){ const o=objById(lastOp.id); if(o){snapshot();o.seg=n;rebuild();} } else { T.seg=n; toast('Next circle: '+n+' sides'); } return; }
   if(tool==='dim'){ const v=parseLen(str); if(!isFinite(v)) return toast('Type the offset as a distance'); if(T.dB){ const d=(T.off&&T.off.lengthSq()>1e-12?T.off.clone().normalize():dimPerp(T.dA,T.dB)).multiplyScalar(Math.abs(v)); T.off=d; return commitDim(); } return toast('Click the two points to measure first'); }
   if(tool==='scale'){ if(!T.sc) return toast('Click an object first'); return scaleTyped(str); }
+  if(tool==='tape'){ const v=parseLen(str); if(!isFinite(v)||Math.abs(v)<MIN) return toast('Type a distance');
+    if(T.phase) return finishTape(Math.abs(v));
+    if(lastOp?.k==='tape'){ const L=lastOp, g=guides.find(x=>x.id===L.gid); if(!g) return; snapshot();
+      if(L.edge){ L.off=L.off.clone().normalize().multiplyScalar(Math.abs(v)); g.p=L.a.clone().add(L.off).toArray().map(r5); } else if(g.t==='pt') g.p=L.a.clone().addScaledVector(L.dir,Math.abs(v)).toArray().map(r5);
+      renderGuides(); persist(); return; }
+    return toast('Click where to measure from first'); }
   if(tool==='rotate'){
     const deg=parseFloat(str); if(!isFinite(deg)) return toast('Type an angle in degrees');
     if(T.phase){ const da=(T.da<0?-1:1)*deg*PI/180; T.da=da; applyRot(T.orig,T.pv,T.axis,da); commitRot(); }
@@ -6606,7 +6652,7 @@ function toolPanel(){
     if(t){ h+=`<div class="row"><label for="thSize">Size</label><select id="thSize" style="${sel2}">${THREADS[opts.ths].sizes.map((z,i)=>`<option value="${i}" ${i===opts.thz?'selected':''}>${esc(z.label)}</option>`).join('')}</select></div><p class="muted">Major ⌀ ${fmt(t.d)} · pitch ${fmt(t.p)} · depth ${fmt(t.p*t.k)}${t.taper?' · tapers 1 in 16':''}</p><label class="muted" style="display:flex;gap:8px;align-items:center;margin:4px 0 10px"><input type="checkbox" id="thSet" ${opts.thset?'checked':''}> Set the cylinder to this diameter</label>`; }
     else h+=inp('o_thp','Pitch',num(opts.thp),'data-optn="thp"')+inp('o_thd','Depth',num(opts.thd),'data-optn="thd"');
     return h+`<h3>Hand</h3>${segc('thh',[['R','Right-hand'],['L','Left-hand']])}<div class="acts"><button class="btn pri" data-a="thapply">Apply to selected cylinders</button></div><p class="muted">Or click a cylinder. To make a threaded hole, subtract a threaded cylinder from a solid.</p>`; }
-  if(tool==='tape') return `<h2>Tape measure</h2><p class="muted">Click two points. Drawing tools snap to guides.</p><h3>Leave behind</h3>${segc('tapeLeave',[['none','Nothing'],['pt','Guide point'],['line','Guide line']])}<div class="acts"><button class="btn" data-a="gshow">${opts.showGuides?'Hide':'Show'} guides</button><button class="btn danger" data-a="gclear" ${guides.length?'':'disabled'}>Delete all guides (${guides.length})</button></div>`;
+  if(tool==='tape') return `<h2>Tape measure</h2><p class="muted">Click an edge (or a red, green or blue axis) and move away to place a guide line parallel to it. Click a point and move to place a guide point. Type a distance + Enter to set it exactly. Drawing tools snap to guides and where they cross. Select a guide and press Delete to remove it.</p><h3>Leave behind</h3>${segc('tapeLeave',[['auto','Guides'],['pt','Guide point'],['line','Line through points'],['none','Nothing']])}<div class="acts"><button class="btn" data-a="gshow">${opts.showGuides?'Hide':'Show'} guides</button><button class="btn danger" data-a="gclear" ${guides.length?'':'disabled'}>Delete all guides (${guides.length})</button></div>`;
   if(tool==='rotate') return `<h2>Rotate</h2><p class="muted">Pick the axis to rotate around, then click an object and swing it.</p><div class="seg">${[['','Blue · turn'],['x','Red · tilt'],['z','Green · tilt']].map(([v,l])=>`<button data-lock="${v}" aria-pressed="${axisLock===v||(!axisLock&&v==='')}">${l}</button>`).join('')}</div>`;
   return '';
 }

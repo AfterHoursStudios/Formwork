@@ -52,6 +52,7 @@ Everything you draw is loose edges and faces until you group it:
 - Lines that close a flat loop make a face; a line across a face splits it; a loop inside a face makes a hole.
 - Left-drag a box to select: left to right picks what's fully inside, right to left picks anything it touches (groups as a whole). Middle-drag orbits, Shift+middle or right-drag pans, the wheel zooms; the left button only orbits with the Orbit tool.
 - Click picks one face or edge (a whole circle or arc at once), double-click adds what touches it, triple-click picks everything connected. Delete removes just that: deleting an edge takes its faces with it, deleting a face keeps its edges. The Eraser removes edges.
+- Guides (Tape tool, T): click an edge or a red/green/blue axis and move away for a guide line parallel to it, or click a point for a guide point; type a distance to set it. Drawing snaps to guides and to where they cross. Select a guide and press Delete, or use the Eraser.
 - Push/Pull snaps to other geometry: hover another face (parallel to the one you're pushing), an edge or a corner and it stops level with it.
 - Push/Pull works on any loose face: a cap whose sides run straight just moves, otherwise new sides are made; pushing onto the far side cuts a hole through. Curved sides shade smoothly.
 - Move and Rotate work on the selected faces and edges, and connected geometry stretches along; Ctrl-copies weld onto what they touch.

@@ -4868,7 +4868,7 @@ const AXC={x:0xd23b2e,z:0x2e9a3e,y:0x2e5fd2};
 const AXN={x:'red',z:'green',y:'blue'};
 function axisOf(v){ const n=v.clone().normalize(); for(const k of ['x','y','z']) if(Math.abs(n.dot(AX[k]))>0.999) return k; return null; }
 const world=new THREE.Group(), preview=new THREE.Group(), ctx=new THREE.Group(); scene.add(world,preview,ctx);
-const lineMat=new THREE.LineBasicMaterial({color:0x1b1e22}), selLineMat=new THREE.LineBasicMaterial({color:0x1f6bff});
+const lineMat=new THREE.LineBasicMaterial({color:0x1b1e22}), selLineMat=new THREE.LineBasicMaterial({color:0x1f6bff}), lockLineMat=new THREE.LineBasicMaterial({color:0xd03a2f}), fadeMat=new THREE.MeshBasicMaterial({color:0xcfd3d8,transparent:true,opacity:0.35,depthWrite:false}), fadeLineMat=new THREE.LineBasicMaterial({color:0x9aa0a8,transparent:true,opacity:0.35});
 const secPlane=new THREE.Plane(V3(0,-1,0),1.5);
 
 /* ---------- materials (textures drawn in the browser, sized in meters) ---------- */
@@ -4914,6 +4914,8 @@ let images={}, objs=[], groups=[], tags=[], dims=[], guides=[], notes=[], selNot
 let meshes=[], lines=[], verts=[], hov=null;
 let undoStack=[], redoStack=[], lastOp=null;
 const objById=id=>objs.find(o=>o.id===id);
+const isLocked=o=>!!o&&(!!o.locked||!!(o.gid&&groups.find(g=>g.id===o.gid)?.locked));
+const lockBlock=ids=>{ if([...ids].some(i=>isLocked(objById(i)))){ toast('That is locked. Right-click it and choose Unlock to change it.'); return true; } return false; };
 const grpById=id=>groups.find(g=>g.id===id);
 const clone=o=>{ const c=JSON.parse(JSON.stringify(o)); if(c&&c.type==='geo') c.b=Brep.from(c.b); return c; };
 const getState=()=>JSON.stringify({objs,groups,tags,dims,guides,notes});
@@ -4951,7 +4953,7 @@ function vertsOf(o){
 function rebuild(save=true,panel=true){
   if(save) syncAll();
   hov=null; const used=new Set();
-  for(const m of [...meshes,...lines]) m.material.dispose();
+  for(const m of [...meshes,...lines]) if(m.material!==fadeMat&&m.material!==fadeLineMat) m.material.dispose();
   tmpGeo.forEach(g=>g.dispose()); tmpGeo=[];
   objs=objs.filter(o=>o.type!=='geo'||o.b.E.size||o.b.F.size||o.b.V.size);
   world.clear(); meshes=[]; lines=[]; verts=[]; geoLines=[];
@@ -4965,13 +4967,14 @@ function rebuild(save=true,panel=true){
     } else {
       const mat=makeMat(o,s);
       m=new THREE.Mesh(c.g,mat); m.castShadow=o.h>=FLAT&&o.mat!=='glass'; if(o.type==='img') m.receiveShadow=false; m.receiveShadow=true;
-      m.add(new THREE.LineSegments(c.e,s?selLineMat:lineMat)); meshes.push(m);
+      m.add(new THREE.LineSegments(c.e,s?(isLocked(o)?lockLineMat:selLineMat):lineMat)); meshes.push(m);
     }
     m.position.copy(P(o)).add(lift); m.quaternion.copy(q); m.userData.id=o.id; world.add(m);
     verts.push(...vertsOf(o));
   }
   for(const [k,c] of gcache) if(!used.has(k)){ c.g.dispose(); c.e?.dispose(); gcache.delete(k); }
   applyStyle();
+  if(openGroup) world.children.forEach(m=>{ const o=objById(m.userData.id); if(!o||o.gid===openGroup) return; m.traverse(c=>{ if(c.isMesh) c.material=fadeMat; else if(c.isLineSegments||c.isLine) c.material=fadeLineMat; c.castShadow=false; }); });
   for(const [id,c] of geoCache) if(!objById(id)){ c.parts.forEach(p=>p.geo.dispose()); c.eg.dispose(); geoCache.delete(id); }
   world.updateMatrixWorld(true);
   ctx.children.forEach(c=>c.geometry.dispose()); ctx.clear();
@@ -5553,7 +5556,9 @@ function openCtx(x,y){
   const items=[];
   if(eselN()){ items.push(['group','Make group']); if(esel.e.size===1&&!esel.f.size) items.push(['divide','Divide…']); if(esel.e.size>1) items.push(['weld','Weld edges']); if([...esel.e].some(e=>objById(esel.o)?.b.E.get(e)?.cv)) items.push(['explodecurve','Explode curve']); if(esel.f.size) items.push(['reverse','Reverse faces'],['intersect-geo','Intersect faces']); items.push(['flipx','Flip along red'],['flipz','Flip along green'],['flipy','Flip along blue']); if(esel.e.size) items.push(['soften','Soften edges'],['hideedges','Hide edges']); items.push(['-'],['del','Erase']); }
   else if(objsSel.length){
-    if(grp) items.push(['ungroup','Explode'],['open','Edit group']);
+    const lk=objsSel.some(isLocked);
+    items.push(lk?['unlock','Unlock']:['lock','Lock']);
+    if(grp){ if(!lk) items.push(['ungroup','Explode'],['open','Edit group']); }
     else if(solid) items.push(['ungroup','Explode into edges and faces']);
     if(grp&&!groups.find(x=>x.id===grp.gid)?.cid) items.push(['comp','Make component']);
     if(objsSel.length>1&&!grp) items.push(['group','Make group']);
@@ -5578,7 +5583,7 @@ el.addEventListener('dblclick',e=>{
   if(tool==='offset'&&lastOffD){ if(T.phase) cancelTool(); const h=pickFace(); if(!h) return; const o=objById(h.object.userData.id); if(!isGeo(o)||!geoEditable(o)) return; const F=o.b.F.get(h.object.userData.fid[h.faceIndex]); if(!F) return;
     const D=makeDP(wld(o,o.b.P(F.loops[0][0])),V3(...F.n).applyQuaternion(Q(o)),null), L=F.loops[0].map(v=>toPl(D,wld(o,o.b.P(v)))), q=offsetPoly(L,lastOffD); if(Math.abs(area2(q))<1e-12) return toast('That offset is too large for this face');
     geoEdit((b,LL)=>b.addLoop(q.map(p=>LL(fromPl(D,p[0],p[1])))),D); return toast('Repeated offset: '+fmt(Math.abs(lastOffD))); }
-  if(tool==='select'){ const g=pickGeo(); if(g&&geoEditable(g.o)) return; const h=pickAny(), o=h&&objById(h.object.userData.id)||g?.o; if(o&&o.gid){ openGroup=o.gid; sel=new Set([o.id]); rebuild(false); hint(editHint(o.gid)); } }
+  if(tool==='select'){ const g=pickGeo(); if(g&&geoEditable(g.o)) return; const h=pickAny(), o=h&&objById(h.object.userData.id)||g?.o; if(o&&o.gid&&isLocked(o)) return toast('Unlock the group to edit it'); if(o&&o.gid){ openGroup=o.gid; sel=new Set([o.id]); rebuild(false); hint(editHint(o.gid)); } }
 });
 controls.addEventListener('start',()=>{showSnap(null);showTip(null);});
 
@@ -5685,14 +5690,14 @@ function removeHit(){ const m=down||{}, un=m.mod&&m.shift, g=un?(geoEdgeHits(7,n
   if(g&&geoEditable(g.o)){ if(g.k!=='e') return false; const es=curveOf(g.o.b,g.id);
     if(un||m.mod||m.shift){ let ch=false; for(const e of es){ const E=g.o.b.E.get(e); if(!E) continue; if(un){ if(E.soft||E.hid){ delete E.soft; delete E.hid; ch=true; } } else if(m.mod){ if(!E.soft){ E.soft=true; ch=true; } } else if(!E.hid){ E.hid=true; ch=true; } } if(ch) g.o.b.rev++; return ch; }
     g.o.b.deleteEdges(es); clearEsel(); return true; }
-  const h=pickAny(); if(!h) return false; const ids=new Set(idsFor(objById(h.object.userData.id))); objs=objs.filter(o=>!ids.has(o.id)); prune(); return true; }
+  const h=pickAny(); if(!h) return false; if(isLocked(objById(h.object.userData.id))){ if(!removeHit.warned){ removeHit.warned=1; toast('Locked groups cannot be erased'); setTimeout(()=>removeHit.warned=0,1500);} return false; } const ids=new Set(idsFor(objById(h.object.userData.id))); objs=objs.filter(o=>!ids.has(o.id)); prune(); return true; }
 function eraseHover(){ if(removeHit()){ T.n++; rebuild(false,false); } }
 function eraseClick(){ if(!pickAny()&&!pickGeo()){ const gu=guideUnder(); if(gu){ snapshot(); guides=guides.filter(g=>g!==gu); renderGuides(); persist(); toast('Guide deleted'); } return; } snapshot(); removeHit(); rebuild(); }
 function delSel(){
   if(selGuide!=null&&!eselN()&&!sel.size){ snapshot(); guides=guides.filter(g=>g.id!==selGuide); selGuide=null; renderGuides(); persist(); renderPanel(); return toast('Guide deleted'); }
   if(!eselN()&&!sel.size) return toast('Select something to delete'); snapshot();
   if(eselN()){ const o=objById(esel.o); if(o){ o.b.deleteEdges([...esel.e]); o.b.deleteFaces([...esel.f].filter(f=>o.b.F.has(f))); } clearEsel(); }
-  if(sel.size){ objs=objs.filter(o=>!sel.has(o.id)); sel.clear(); prune(); }
+  if(sel.size){ const keep=[...sel].filter(i=>isLocked(objById(i))); if(keep.length) toast('Locked items were kept'); objs=objs.filter(o=>!sel.has(o.id)||isLocked(o)); sel=new Set(keep); prune(); }
   rebuild(); }
 /* ---------- box selection (left to right: fully inside; right to left: touching) ---------- */
 let boxEl=null;
@@ -6237,6 +6242,7 @@ function startMove(){
   }
   const h=pickAny(); if(!h) return toast('Click an object to move it');
   const o=objById(h.object.userData.id); if(!sel.has(o.id)) sel=new Set(idsFor(o));
+  if(lockBlock(sel)) return;
   snapshot(); const src=[...sel]; let ids=src; const copying=down.ctrl||copyMode;
   if(copying){ const cl=cloneObjs(src); objs.push(...cl); ids=cl.map(c=>c.id); sel=new Set(ids); }
   const sv=snapVert();
@@ -6286,7 +6292,7 @@ function startRot(){
   const g=pickGeo(); let gst=null;
   if(eselN()||(g&&geoEditable(g.o))){ gst=geoGrab(g); if(!gst) return; }
   const h=gst?null:pickAny(); if(!gst&&!h) return toast('Click an object to rotate it');
-  if(!gst){ const o=objById(h.object.userData.id); if(!sel.has(o.id)) sel=new Set(idsFor(o)); }
+  if(!gst){ const o=objById(h.object.userData.id); if(!sel.has(o.id)) sel=new Set(idsFor(o)); if(lockBlock(sel)) return; }
   const ids=gst?[]:[...sel], pv=gst?geoCenter(gst):selBounds(ids).getCenter(V3()), axis=AX[axisLock||'y'];
   const p=planeHit(pv,axis); if(!p) return toast('Orbit a little so you can see the rotation plane');
   let e1=p.clone().sub(pv); e1.addScaledVector(axis,-e1.dot(axis));
@@ -6359,7 +6365,7 @@ function scaleDown(){
     snapshot(); if(T.sc.geo){ const o=objById(T.sc.geo.id); if(o) T.sc.geo.b=o.b.clone(); } T.phase=1; T.dragStart=true; T.began=true; T.drag={h,dir:dir.normalize(),L,orig:T.sc.ids.map(i=>clone(objById(i))),geo:T.sc.geo,f:V3(1,1,1)}; return; }
   { const g=pickGeo(); if(g&&geoEditable(g.o)){ const inSel=esel.o===g.o.id&&(g.k==='e'?esel.e.has(g.id):esel.f.has(g.id)); if(!inSel) clearEsel(); const st=geoGrab(g); if(!st) return; sel.clear(); const B=geoBounds(st); if(B.isEmpty()) return; T={phase:0,sc:{ids:[],geo:st,B,H:scaleHandles(B)}}; rebuild(false); return drawScale(-1); } }
   const hit=pickAny(); if(!hit){ T={phase:0}; drawScale(-1); sel.clear(); clearEsel(); return rebuild(false); }
-  scaleSelect(idsFor(objById(hit.object.userData.id)));
+  { const ids=idsFor(objById(hit.object.userData.id)); if(lockBlock(ids)) return; scaleSelect(ids); }
 }
 function geoBounds(st){ const o=objById(st.id), B=new THREE.Box3(); if(o) for(const v of st.vids) if(o.b.V.has(v)) B.expandByPoint(wld(o,o.b.P(v))); return B; }
 const scBounds=()=>T.sc.geo?geoBounds(T.sc.geo):selBounds(T.sc.ids);
@@ -6634,10 +6640,12 @@ function syncAll(){
   }
 }
 function makeComponent(){
+  if(!sel.size&&eselN()){ const n=groups.length; makeGroup(); if(groups.length>n){ const g=groups[groups.length-1], cid=groups.reduce((m,x)=>Math.max(m,x.cid||0),0)+1; g.cid=cid; g.name='Component '+cid; rebuild(); toast(g.name+' made. Copies you make of it stay linked.'); } return; }
   if(!sel.size) return toast('Select objects to make a component'); snapshot();
   const cid=groups.reduce((m,g)=>Math.max(m,g.cid||0),0)+1, g={id:nextGid++,name:'Component '+cid,cid}; groups.push(g);
   [...sel].forEach((i,k)=>{ const o=objById(i); o.gid=g.id; o.ci=k; }); openGroup=null; prune(); rebuild(); toast(g.name+' made. Copies you make of it stay linked.');
 }
+function lockObjs(on){ if(!sel.size) return; snapshot(); for(const i of sel){ const o=objById(i); if(!o) continue; const g=o.gid&&grpById(o.gid); if(g){ if(on) g.locked=true; else delete g.locked; } else { if(on) o.locked=true; else delete o.locked; } } if(on) openGroup=null; rebuild(); toast(on?'Locked. It cannot be moved, changed or erased until you unlock it.':'Unlocked'); }
 function makeUnique(){ const g=grpById(objById([...sel][0])?.gid); if(!g?.cid) return; snapshot(); g.cid=groups.reduce((m,x)=>Math.max(m,x.cid||0),0)+1; g.name=g.name.replace(/ copy$/,'')+' (unique)'; rebuild(); toast('This copy is no longer linked'); }
 function makeGroup(){
   if(eselN()){ const o=objById(esel.o); if(!o) return;
@@ -7028,7 +7036,7 @@ function renderPanel(){
   const xf=`<h3>Turn & tilt 90°</h3><div class="acts"><button class="btn" data-a="r90">Turn (blue)</button><button class="btn" data-a="tx90">Tilt red</button><button class="btn" data-a="tz90">Tilt green</button></div><div class="acts"><button class="btn" data-a="dup">Duplicate</button><button class="btn" data-a="flipx">Flip red</button><button class="btn" data-a="flipz">Flip green</button></div>${inp('scl','Scale %','100')}`;
   if(wholeGroup){
     const nc=copiesOf(wholeGroup), hasGeo=list.some(isGeo);
-    h+=`<h2>${wholeGroup.cid?'Component':'Group'}</h2><div class="row"><label for="gname">Name</label><input id="gname" value="${esc(wholeGroup.name)}"></div><!--TAG--><p class="muted">${list.length} objects${wholeGroup.cid?` · ${nc} linked cop${nc===1?'y':'ies'} · edit inside any copy to change them all`:''}</p>${sw('', 'obj')}${list.filter(isSolid).length>1?`<h3>Combine</h3><div class="acts"><button class="btn" data-a="union">Union</button><button class="btn" data-a="subtract">Subtract</button><button class="btn" data-a="intersect">Intersect</button><button class="btn" data-a="shell" title="Join into one solid, keeping only the outside">Outer shell</button><button class="btn" data-a="trim" title="The first selected solid cuts the others and stays">Trim</button><button class="btn" data-a="split" title="Two solids become their three pieces: each one minus the other, and the overlap">Split</button></div>`:''}<div class="acts"><button class="btn" data-a="open">Edit inside</button>${wholeGroup.cid?'<button class="btn" data-a="unique">Make unique</button><button class="btn" data-a="ungroup">Explode</button>':'<button class="btn" data-a="comp">Make component</button><button class="btn" data-a="ungroup">Explode</button>'}<button class="btn" data-a="hide">Hide</button>${hasGeo?'<button class="btn" data-a="intersect-grp" title="Add edges in the loose geometry where this group cuts through it">Intersect with model</button>':''}</div>${xf}<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
+    h+=`<h2>${wholeGroup.cid?'Component':'Group'}</h2><div class="row"><label for="gname">Name</label><input id="gname" value="${esc(wholeGroup.name)}"></div><!--TAG--><p class="muted">${wholeGroup.locked?'<b style="color:#d03a2f">Locked</b> · ':''}${list.length} objects${wholeGroup.cid?` · ${nc} linked cop${nc===1?'y':'ies'} · edit inside any copy to change them all`:''}</p>${sw('', 'obj')}${list.filter(isSolid).length>1?`<h3>Combine</h3><div class="acts"><button class="btn" data-a="union">Union</button><button class="btn" data-a="subtract">Subtract</button><button class="btn" data-a="intersect">Intersect</button><button class="btn" data-a="shell" title="Join into one solid, keeping only the outside">Outer shell</button><button class="btn" data-a="trim" title="The first selected solid cuts the others and stays">Trim</button><button class="btn" data-a="split" title="Two solids become their three pieces: each one minus the other, and the overlap">Split</button></div>`:''}<div class="acts"><button class="btn" data-a="open">Edit inside</button>${wholeGroup.cid?'<button class="btn" data-a="unique">Make unique</button><button class="btn" data-a="ungroup">Explode</button>':'<button class="btn" data-a="comp">Make component</button><button class="btn" data-a="ungroup">Explode</button>'}<button class="btn" data-a="hide">Hide</button>${hasGeo?'<button class="btn" data-a="intersect-grp" title="Add edges in the loose geometry where this group cuts through it">Intersect with model</button>':''}</div>${xf}<div class="acts"><button class="btn danger" data-a="del">Delete</button></div>`;
   } else if(list.length===1){
     const o=list[0], F=[];
     if(o.type==='box') F.push(['w','Width'],['d','Depth']);
@@ -7115,9 +7123,9 @@ function act(a){
     case 'intersect-geo': { const o=objById(esel.o); return o&&geoIntersect(o,[...esel.f]); }
     case 'intersect-grp': { const gm=[...sel].map(objById).filter(isGeo); const L=objs.find(x=>isGeo(x)&&!x.gid); if(!gm.length) return; if(!L) return toast('There’s no loose geometry for it to cut'); const extra=[]; for(const x of gm){ const tb=x.b.clone(); tb.transformAll(p=>loc(L,wld(x,p))); for(const f of tb.F.keys()) extra.push({...tb._region(f),ext:true}); } snapshot(); const n=L.b.intersectFaces([...L.b.F.keys()],extra,true); rebuild(); return toast(n?'Added edges in the loose geometry where the group cuts it':'The group doesn’t cut through any loose faces'); }
     case 'shell': return boolean('union'); case 'trim': return solidTool('trim'); case 'split': return solidTool('split');
-    case 'group': return makeGroup(); case 'comp': return makeComponent(); case 'unique': return makeUnique(); case 'ungroup': return ungroup(); case 'showall': return showAll();
+    case 'group': return makeGroup(); case 'comp': return makeComponent(); case 'unique': return makeUnique(); case 'lock': case 'unlock': return lockObjs(a==="lock"); case 'ungroup': return ungroup(); case 'showall': return showAll();
     case 'hide': return ids.length?setHidden(ids,true):toast('Select something to hide');
-    case 'open': { const o=objById(ids[0]); openGroup=o.gid; sel=new Set([o.id]); rebuild(false); return hint(editHint(o.gid)); }
+    case 'open': { const o=objById(ids[0]); if(isLocked(o)) return toast('Unlock the group to edit it'); openGroup=o.gid; sel=new Set([o.id]); rebuild(false); return hint(editHint(o.gid)); }
     case 'union': case 'subtract': case 'intersect': return boolean(a);
     case 'flipx': return flip('x'); case 'flipz': return flip('z');
     case 'noed': snapshot(); delete objById(ids[0]).ed; return rebuild();

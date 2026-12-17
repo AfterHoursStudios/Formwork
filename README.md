@@ -79,3 +79,4 @@ Everything you draw is loose edges and faces until you group it:
 
 `src/brep.js` is the engine; `python3 build-brep.py` copies it into `index.html`, and `node tests/brep.test.mjs` runs its tests (needs `three` in `node_modules`).
 - **Entity Info for loose geometry**: edit a single edge's length, a circle or arc's radius, a free circle's segment count, and soft/hidden flags for selected edges. Right-click an edge for **Divide…** (type the number of parts), **Weld edges** (join a chain into one curve) and **Explode curve**.
+- **Group editing like SketchUp**: while you edit inside a group or component, everything else is greyed out. Right-click a group or object to **Lock** it (red outline; it can't be moved, rotated, scaled, erased or opened) and **Unlock** it again. **G** now makes a component from loose geometry too.

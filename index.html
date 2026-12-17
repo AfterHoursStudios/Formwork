@@ -6812,12 +6812,19 @@ vp.addEventListener('click',e=>{ const l=e.target.closest('.nlab'); if(!l) retur
 function delNote(id){ snapshot(); notes=notes.filter(n=>n.id!==id); if(selNote===id) selNote=null; renderNotes(); persist(); renderPanel(); toast('Note removed'); }
 function notePlace(){ const A=T.na, vd=camera.getWorldDirection(V3()); return planeHit(A,vd.clone().negate()); }
 function textClick(){
-  if(!T.na){ const r=point3D(); if(!r) return; T={phase:1,na:r.p}; return; }
+  if(!T.na){ const r=point3D(); if(!r) return; T={phase:1,na:r.p,txt:leaderDefault(r)}; return; }
   let B=notePlace(); const sa=toScreen(T.na); if(!B||Math.hypot(sa.x-mx,sa.y-my)<8) B=T.na.clone().add(V3(0,0.6,0));
-  snapshot(); const id=notes.reduce((m,x)=>Math.max(m,x.id),0)+1; notes.push({id,a:T.na.toArray().map(r5),b:B.toArray().map(r5),text:'Note'});
+  snapshot(); const id=notes.reduce((m,x)=>Math.max(m,x.id),0)+1; notes.push({id,a:T.na.toArray().map(r5),b:B.toArray().map(r5),text:T.txt||'Note'});
   selNote=id; T={phase:0}; clearPreview(); renderNotes(); persist(); renderPanel();
   setTimeout(()=>{ const t=$('#noteTxt'); if(t){ t.focus(); t.select(); } },30);
 }
+/* SketchUp-style default leader text: a point's coordinates, an edge's length, a face's area, or a group's name */
+function leaderDefault(r){ try{
+  const sv=snapVert(); if(sv&&/^end/i.test(sv.k||'')){ const p=sv.p.clone().sub(axesG.position); return '('+[p.dot(AX.x),p.dot(AX.z),p.dot(AX.y)].map(fmt).join(', ')+')'; }
+  const g=pickGeo(); if(g){ const b=g.o.b; if(g.k==='e'){ const E=b.E.get(g.id); if(E) return fmt(V3(...b.P(E.a)).distanceTo(V3(...b.P(E.b)))); }
+    if(g.k==='f'&&b.F.has(g.id)){ if(g.o.gid){ const gr=grpById(g.o.gid); if(gr&&gr.id!==openGroup) return gr.name; } const t=b.triangulate(g.id); let a=0; for(let i=0;i<t.length;i+=9){ const A=V3(t[i],t[i+1],t[i+2]); a+=V3(t[i+3],t[i+4],t[i+5]).sub(A).cross(V3(t[i+6],t[i+7],t[i+8]).sub(A)).length()/2; } return fmtA(a); } }
+  const h=pickAny(), o=h&&objById(h.object.userData.id); if(o){ const gr=o.gid&&grpById(o.gid); if(gr) return gr.name; return typeof nameOf==='function'?nameOf(o):'Note'; }
+ }catch{} return 'Note'; }
 function updText(){
   if(!T.na){ const r=point3D(); showSnap(r&&r.snap); return; }
   showSnap(null); const B=notePlace(); clearPreview(); if(B) pLine([T.na,B],0x1f6bff);

@@ -5085,7 +5085,14 @@ function geoPanel(){
   for(const e of es){ const E=b.E.get(e); len+=V3(...b.P(E.a)).distanceTo(V3(...b.P(E.b))); }
   const pl=(n,w)=>n+' '+w+(n===1?'':'s'), title=fs.length&&es.length?pl(fs.length,'face')+', '+pl(es.length,'edge'):fs.length?(fs.length===1?'Face':pl(fs.length,'face')):(es.length===1?'Edge':pl(es.length,'edge'));
   const info=[fs.length?`Area <b>${fmtA(area)}</b>`:'',es.length?`Length <b>${fmt(len)}</b>`:''].filter(Boolean).join(' · ');
-  return `<h2>${title}</h2><p class="muted" style="color:var(--ink)">${info}</p><p class="muted">Click picks one face or edge · double-click adds what touches it · triple-click picks everything connected · Shift-click adds or removes.</p><div class="acts">${fs.length?'<button class="btn" data-a="push">Push/Pull</button>':''}<button class="btn pri" data-a="group">Make group</button><button class="btn danger" data-a="del">Delete</button></div>${es.length?'<div class="acts"><button class="btn" data-a="soften" title="Smooth: hide the line and shade the faces as one curve">Soften</button><button class="btn" data-a="hideedges" title="Hide the line, keep the faces flat">Hide edges</button></div>':''}${fs.length?'<div class="acts"><button class="btn" data-a="reverse" title="Turn the faces round (front and back)">Reverse faces</button><button class="btn" data-a="intersect-geo" title="Add edges where these faces cut through other faces">Intersect faces</button></div>':''}`;
+  // Entity Info: edit an edge's length, a curve's radius and segments, and edge softening
+  let ei='';
+  const cvs=new Set(es.map(e=>b.E.get(e).cv).filter(Boolean)), oneCurve=cvs.size===1&&es.every(e=>b.E.get(e).cv===[...cvs][0])?[...cvs][0]:0;
+  if(!fs.length&&es.length===1&&!oneCurve) ei+=`<div class="row"><label for="eiLen">Length</label><input id="eiLen" value="${num(len)}"></div>`;
+  if(!fs.length&&oneCurve){ const c=b.C[oneCurve]; if(c?.c&&c.r){ ei+=`<div class="row"><label for="eiRad">Radius</label><input id="eiRad" value="${num(c.r)}"></div>`; const free=es.every(e=>b.facesOfEdge(e).length<=1); ei+=`<div class="row"><label for="eiSeg">Segments</label><input id="eiSeg" value="${es.length}" ${free&&!c.arc?'':'disabled title="Only for a circle that has not been pulled"'}></div>`; } else ei+=`<p class="muted">Curve of ${es.length} segments</p>`; }
+  if(es.length){ const allS=es.every(e=>b.E.get(e).soft), allH=es.every(e=>b.E.get(e).hid); ei+=`<label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="eiSoft" ${allS?'checked':''}> Soft (smooth shading, no line)</label><label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="eiHid" ${allH?'checked':''}> Hidden</label>`; }
+  if(fs.length===1){ const F=b.F.get(fs[0]); ei+=`<p class="muted">Paint: <b>${F.m?(MATS[F.m]?.name||F.m):F.c||'default'}</b></p>`; }
+  return `<h2>${title}</h2><p class="muted" style="color:var(--ink)">${info}</p>${ei}<p class="muted">Click picks one face or edge · double-click adds what touches it · triple-click picks everything connected · Shift-click adds or removes.</p><div class="acts">${fs.length?'<button class="btn" data-a="push">Push/Pull</button>':''}<button class="btn pri" data-a="group">Make group</button><button class="btn danger" data-a="del">Delete</button></div>${es.length?'<div class="acts"><button class="btn" data-a="soften" title="Smooth: hide the line and shade the faces as one curve">Soften</button><button class="btn" data-a="hideedges" title="Hide the line, keep the faces flat">Hide edges</button></div>':''}${fs.length?'<div class="acts"><button class="btn" data-a="reverse" title="Turn the faces round (front and back)">Reverse faces</button><button class="btn" data-a="intersect-geo" title="Add edges where these faces cut through other faces">Intersect faces</button></div>':''}`;
 }
 function geoEdgeFlag(k){ const o=objById(esel.o); if(!o) return; snapshot(); for(const e of esel.e){ const E=o.b.E.get(e); if(E){ E[k]=true; } } o.b.rev++; const n=esel.e.size; esel.e.clear(); if(!eselN()) clearEsel(); rebuild(); toast((k==='soft'?'Softened ':'Hid ')+n+' edge'+(n===1?'':'s')+'. Shift+H shows hidden edges again.'); }
 /* add edges where faces cut through each other; faces of other visible geometry count too */
@@ -5258,6 +5265,27 @@ function flipAlong(ax){
     skip++; }
   rebuild(); toast('Flipped along '+AXN[ax]+(skip?` (${skip} older shape${skip===1?'':'s'} skipped: explode them first)`:''));
 }
+/* Entity Info edits on loose edges and curves */
+function entityEdit(inp){
+  const o=objById(esel.o); if(!o) return; const b=o.b, es=[...esel.e].filter(e=>b.E.has(e));
+  if(inp.id==='eiSoft'||inp.id==='eiHid'){ snapshot(); const k=inp.id==='eiSoft'?'soft':'hid'; for(const e of es){ const E=b.E.get(e); if(inp.checked) E[k]=true; else delete E[k]; } b.rev++; if(k==='hid'&&inp.checked){ clearEsel(); } return rebuild(); }
+  const v=parseLen(inp.value);
+  if(inp.id==='eiLen'){ if(!isFinite(v)||v<MIN) return toast('Type a length'); const E=b.E.get(es[0]), A=b.P(E.a), B=b.P(E.b), d=vnorm3(B,A); snapshot(); b.moveVerts([E.b],()=>[A[0]+d[0]*v,A[1]+d[1]*v,A[2]+d[2]*v]); b.settle([E.b]); b.rev++; return rebuild(); }
+  const cv=b.E.get(es[0]).cv, C=b.C[cv]; if(!C) return;
+  if(inp.id==='eiRad'){ if(!isFinite(v)||v<MIN) return toast('Type a radius'); const vs=[...b.vertsOf([],es)], k=v/C.r, c=C.c; snapshot(); b.moveVerts(vs,p=>[c[0]+(p[0]-c[0])*k,c[1]+(p[1]-c[1])*k,c[2]+(p[2]-c[2])*k]); b.settle(vs); C.r=v; b.rev++; return rebuild(); }
+  if(inp.id==='eiSeg'){ const n=Math.max(3,Math.min(360,parseInt(inp.value))); if(!isFinite(n)) return; const nrm=V3(...C.n).normalize(), c=V3(...C.c), u=V3(...b.P(b.E.get(es[0]).a)).sub(c).normalize(), w=nrm.clone().cross(u);
+    const pts=[]; for(let i=0;i<n;i++){ const a=i/n*2*PI; pts.push(c.clone().addScaledVector(u,C.r*Math.cos(a)).addScaledVector(w,C.r*Math.sin(a))); }
+    const hadFace=es.some(e=>b.facesOfEdge(e).length); snapshot(); b.deleteEdges(es); const ncv=b.cv++; b.C[ncv]={...C,seg:n}; const ids=b.addLoop(pts.map(p=>[p.x,p.y,p.z]),{cv:ncv}); if(!hadFace) for(const f of b.facesOfEdge(ids[0])) b.deleteFaces([f]);
+    clearEsel(); esel.o=o.id; ids.forEach(i=>esel.e.add(i)); b.rev++; return rebuild(); }
+}
+const vnorm3=(B,A)=>{ const d=[B[0]-A[0],B[1]-A[1],B[2]-A[2]], l=Math.hypot(...d)||1; return d.map(x=>x/l); };
+/* Divide an edge into equal parts (type the count), Weld edges into one curve, Explode a curve */
+function startDivide(){ const o=objById(esel.o); if(!o||esel.e.size!==1) return toast('Select one edge to divide'); const e=[...esel.e][0]; if(o.b.E.get(e).cv) return toast('Explode the curve first to divide one of its segments');
+  T={phase:0,divide:{o:o.id,e}}; vcb.value='2'; vEdit=true; vcb.focus(); vcb.select(); toast('Type how many parts and press Enter'); }
+function doDivide(n){ const D=T.divide; T={phase:0}; const o=objById(D.o); if(!o) return; const b=o.b, E=b.E.get(D.e); if(!E) return; n=Math.max(2,Math.min(500,n|0)); const A=b.P(E.a), B=b.P(E.b); snapshot();
+  for(let i=1;i<n;i++){ const t=i/n, p=[A[0]+(B[0]-A[0])*t,A[1]+(B[1]-A[1])*t,A[2]+(B[2]-A[2])*t], v=b.vert(p); b._splitAt(v); } b.rev++; clearEsel(); rebuild(); toast('Divided into '+n+' parts'); }
+function weldEdges(){ const o=objById(esel.o); if(!o||esel.e.size<2) return toast('Select two or more connected edges'); const ch=geoChain(o.b,[...esel.e]); if(!ch) return toast('The edges must form one unbroken line to weld'); snapshot(); const cv=o.b.cv++; o.b.C[cv]={arc:1}; for(const e of esel.e){ const E=o.b.E.get(e); E.cv=cv; } o.b.rev++; rebuild(); toast('Welded into one curve'); }
+function explodeCurve(){ const o=objById(esel.o); if(!o||!esel.e.size) return; snapshot(); for(const e of esel.e){ const E=o.b.E.get(e); if(E) delete E.cv; } o.b.rev++; rebuild(); toast('Curve exploded into separate edges'); }
 /* pull grouped geometry back out into the loose geometry */
 function explodeGeo(m){
   const L=objs.find(x=>isGeo(x)&&!x.gid&&x!==m)||(()=>{ const o={id:nextId++,type:'geo',x:0,y:0,z:0,h:0,q:[0,0,0,1],color:DEF,b:new Brep()}; objs.push(o); return o; })();
@@ -5523,7 +5551,7 @@ function openCtx(x,y){
   if(o&&!inSel){ clk={t:0,key:'',n:0}; clickSelect(false); }
   const ids=[...sel], objsSel=ids.map(objById).filter(Boolean), grp=objsSel.find(x=>x.gid&&x.gid!==openGroup), solid=objsSel.find(x=>!x.gid&&!isGeo(x)&&x.type!=='img'&&x.type!=='path');
   const items=[];
-  if(eselN()){ items.push(['group','Make group']); if(esel.f.size) items.push(['reverse','Reverse faces'],['intersect-geo','Intersect faces']); items.push(['flipx','Flip along red'],['flipz','Flip along green'],['flipy','Flip along blue']); if(esel.e.size) items.push(['soften','Soften edges'],['hideedges','Hide edges']); items.push(['-'],['del','Erase']); }
+  if(eselN()){ items.push(['group','Make group']); if(esel.e.size===1&&!esel.f.size) items.push(['divide','Divide…']); if(esel.e.size>1) items.push(['weld','Weld edges']); if([...esel.e].some(e=>objById(esel.o)?.b.E.get(e)?.cv)) items.push(['explodecurve','Explode curve']); if(esel.f.size) items.push(['reverse','Reverse faces'],['intersect-geo','Intersect faces']); items.push(['flipx','Flip along red'],['flipz','Flip along green'],['flipy','Flip along blue']); if(esel.e.size) items.push(['soften','Soften edges'],['hideedges','Hide edges']); items.push(['-'],['del','Erase']); }
   else if(objsSel.length){
     if(grp) items.push(['ungroup','Explode'],['open','Edit group']);
     else if(solid) items.push(['ungroup','Explode into edges and faces']);
@@ -6813,6 +6841,7 @@ function typedPoint(str,from){
 }
 function applyVCB(str){
   str=str.trim();
+  if(T.divide){ const n=parseInt(str); if(!isFinite(n)) return toast('Type a number of parts'); return doDivide(n); }
   if((tool==='line'||tool==='arc')&&!str) return finishPath();
   // coordinates for Line and Move
   if(/^[\[<]/.test(str)&&(tool==='line'||tool==='move')){
@@ -7080,7 +7109,7 @@ function act(a){
     case 'gshow': opts.showGuides=!opts.showGuides; renderGuides(); return renderPanel();
     case 'gclear': snapshot(); guides=[]; renderGuides(); persist(); renderPanel(); return toast('Guides deleted');
     case 'delnote': return selNote&&delNote(selNote);
-    case 'resetaxes': return resetAxes();
+    case 'resetaxes': return resetAxes(); case 'divide': return startDivide(); case 'weld': return weldEdges(); case 'explodecurve': return explodeCurve();
     case 'reverse': return reverseFaces(); case 'flipx': return flipAlong('x'); case 'flipy': return flipAlong('y'); case 'flipz': return flipAlong('z');
     case 'soften': return geoEdgeFlag('soft'); case 'hideedges': return geoEdgeFlag('hid');
     case 'intersect-geo': { const o=objById(esel.o); return o&&geoIntersect(o,[...esel.f]); }
@@ -7098,7 +7127,8 @@ function act(a){
     case 'r90': return rotSel('y',90); case 'tx90': return rotSel('x',90); case 'tz90': return rotSel('z',90);
   }
 }
-document.addEventListener('change',e=>{ if(e.target.id==='suKeys'){ suKeys=e.target.checked; try{ localStorage.setItem('formwork.sukeys',suKeys?'1':'0'); }catch{} renderPanel(); toast(suKeys?'SketchUp keys on: H pans, G makes a component, K shows back edges':'Formwork keys: H hides, G groups, K chamfers'); } });
+document.addEventListener('change',e=>{ if(/^ei/.test(e.target.id)) return entityEdit(e.target);
+  if(e.target.id==='suKeys'){ suKeys=e.target.checked; try{ localStorage.setItem('formwork.sukeys',suKeys?'1':'0'); }catch{} renderPanel(); toast(suKeys?'SketchUp keys on: H pans, G makes a component, K shows back edges':'Formwork keys: H hides, G groups, K chamfers'); } });
 $('#tools').addEventListener('wheel',e=>{ const n=e.currentTarget; if(Math.abs(e.deltaY)>Math.abs(e.deltaX)&&n.scrollWidth>n.clientWidth){ n.scrollLeft+=e.deltaY; e.preventDefault(); } },{passive:false});
 $('#tools').addEventListener('click',e=>{ const b=e.target.closest('button'); if(!b) return; b.dataset.t?setTool(b.dataset.t):act(b.dataset.a); });
 $('#locks').addEventListener('click',e=>{ const b=e.target.closest('button'); if(!b) return; if(b.id==='cpy'){ copyMode=!copyMode; b.setAttribute('aria-pressed',copyMode); } else if(b.id==='fin') finishPath(); else { setLock(b.dataset.l); if(tool==='rotate') renderPanel(); } });
@@ -7376,6 +7406,7 @@ $('#bCopy').onclick=()=>{ navigator.clipboard.writeText(io.value).then(()=>toast
 $('#bLoad').onclick=()=>loadProject(io.value);
 $('#bDl').onclick=()=>{ if(!io.value||io.value.startsWith('Export failed')) return toast('Nothing to download yet'); offerFile('formwork.'+curFmt,io.value,{json:'application/json',stl:'model/stl',obj:'text/plain',gltf:'model/gltf+json'}[curFmt]); };
 $('#file').onchange=e=>{ const f=e.target.files[0]; if(f) f.text().then(loadProject); e.target.value=''; };
+window.__fwDbg={get esel(){return esel}, objById:o=>objById(o), renderPanel:()=>renderPanel(), get loose(){return objs.find(o=>isGeo(o)&&!o.gid)}};
 $('#bNew').onclick=()=>{ cancelTool(); snapshot(); axesS=null; applyAxes(); scenes=[]; activeScene=null; renderScenes(); objs=[]; groups=[]; tags=[]; dims=[]; guides=[]; notes=[]; selDim=null; selNote=null; sel.clear(); openGroup=null; rebuild(); view(V3(...VIEWS.iso)); toast('New model. Undo brings the old one back.'); };
 $('#units').onchange=e=>{ unit=e.target.value; persist(); renderPanel(); renderDims(); if(secOn()) setSec(); };
 

@@ -78,3 +78,4 @@ Everything you draw is loose edges and faces until you group it:
 - The sample model and imported STL/OBJ files come in as groups of edges and faces.
 
 `src/brep.js` is the engine; `python3 build-brep.py` copies it into `index.html`, and `node tests/brep.test.mjs` runs its tests (needs `three` in `node_modules`).
+- **Entity Info for loose geometry**: edit a single edge's length, a circle or arc's radius, a free circle's segment count, and soft/hidden flags for selected edges. Right-click an edge for **Divide…** (type the number of parts), **Weld edges** (join a chain into one curve) and **Explode curve**.

@@ -5443,7 +5443,7 @@ const HINTS={
 };
 const VL={protractor:'Angle',polygon:'Radius',rrect:'Length / width',pie:'Radius / angle',freehand:'',line:'Length',arc:'Bulge',rect:'Dimensions',circle:'Radius (or d…)',push:'Distance',offset:'Distance',move:'Distance',rotate:'Angle',scale:'Scale',tape:'Length',dim:'Offset'};
 let tool='select', T={phase:0}, axisLock='', copyMode=false;
-const opts={t3:{txt:'Formwork',font:'helvetiker_regular',size:0.5,depth:0.1,fill:true},polyN:6,ths:'mc',thz:14,thset:true,tapeLeave:'auto',showGuides:true,paint:'#c9b79c',fside:'out',falign:'above',chk:'ch',chs:0.05,che:'all',chm:'obj',thp:0.1,thd:0.06,thh:'R'};
+const opts={arcSeg:0,t3:{txt:'Formwork',font:'helvetiker_regular',size:0.5,depth:0.1,fill:true},polyN:6,ths:'mc',thz:14,thset:true,tapeLeave:'auto',showGuides:true,paint:'#c9b79c',fside:'out',falign:'above',chk:'ch',chs:0.05,che:'all',chm:'obj',thp:0.1,thd:0.06,thh:'R'};
 
 function setTool(t){
   const keep=T.pts&&['line','arc'].includes(tool)&&['line','arc'].includes(t); if(keep){ delete T.ae; clearPreview(); } else cancelTool(); tool=t; lastOp=null; setHover(null);
@@ -5981,7 +5981,7 @@ function arcPoints(D,A,B,h){
   let sweep=a1-a0; const norm=v=>{while(v<=-PI)v+=2*PI;while(v>PI)v-=2*PI;return v;};
   // choose the direction that passes through the bulge point
   const mid=norm(am-a0); if(Math.sign(mid)!==Math.sign(norm(sweep))||Math.abs(mid)>Math.abs(norm(sweep))) sweep=norm(sweep)-Math.sign(norm(sweep))*2*PI; else sweep=norm(sweep);
-  const n=Math.max(4,Math.ceil(Math.abs(sweep)/(PI/24))), out=[];
+  const n=opts.arcSeg||Math.max(4,Math.ceil(Math.abs(sweep)/(PI/24))), out=[];
   for(let i=1;i<=n;i++){ const f=a0+sweep*i/n; out.push(fromPl(D,ox+R*Math.cos(f),oy+R*Math.sin(f))); }
   out[out.length-1]=B.clone(); return out;
 }
@@ -6769,9 +6769,25 @@ function finishTape(typed){
 }
 
 /* typed measurements */
+/* typed coordinates, SketchUp style: [x,y,z] is a point (from the origin), <x,y,z> is an offset from the last point; x is red, y green, z blue */
+function typedPoint(str,from){
+  const m=str.match(/^\s*([\[<])\s*([^,\]>]+)\s*,\s*([^,\]>]+)\s*(?:,\s*([^,\]>]+)\s*)?[\]>]\s*$/); if(!m) return null;
+  const [a,b,c]=[m[2],m[3],m[4]||'0'].map(parseLen); if(![a,b,c].every(isFinite)) return 'bad';
+  const v=AX.x.clone().multiplyScalar(a).addScaledVector(AX.z,b).addScaledVector(AX.y,c);
+  return m[1]==='['?axesG.position.clone().add(v):(from?from.clone().add(v):'nofrom');
+}
 function applyVCB(str){
   str=str.trim();
   if((tool==='line'||tool==='arc')&&!str) return finishPath();
+  // coordinates for Line and Move
+  if(/^[\[<]/.test(str)&&(tool==='line'||tool==='move')){
+    if(tool==='line'){ const last=T.pts?.at(-1), p=typedPoint(str,last); if(p==='bad') return toast('Couldn’t read those coordinates'); if(p==='nofrom') return toast('Click a start point first, or type [x,y,z] for an exact one'); if(!p) return;
+      if(!T.pts){ const D=makeDP(p,AX.y,null); T={phase:1,pts:[p],D}; addTrack(p); updLine(); return toast('Line starts at '+str); }
+      return addLinePoint(p); }
+    if(tool==='move'){ if(!T.phase) return toast('Start a move first (click what to move)'); const p=typedPoint(str,T.anchor); if(!p||p==='bad') return toast('Couldn’t read those coordinates'); T.dir=p.clone().sub(T.anchor); if(T.orig.geo&&T.copy) applyMove(T.orig,T.dir); else applyMove(T.orig,T.dir); return commitMove(); }
+  }
+  if(tool==='arc'&&/^\d+\s*s$/i.test(str)){ opts.arcSeg=Math.max(2,Math.min(360,parseInt(str))); if(T.ae) updArc?.(); return toast('Arcs: '+opts.arcSeg+' segments'); }
+  if(tool==='arc'&&/r\s*$/i.test(str)){ const R=parseLen(str.replace(/r\s*$/i,'')); if(!isFinite(R)||!T.ae) return toast('Click the start and end of the arc, then type a radius like 2r'); const c=T.pts.at(-1).distanceTo(T.ae); if(R<c/2) return toast('That radius is smaller than half the arc’s width'); T.bulge=(T.bulge<0?-1:1)*(R-Math.sqrt(R*R-c*c/4)); return commitArc(); }
   if(tool==='arc'){ const h=parseLen(str); if(!isFinite(h)) return toast('Type the bulge as a distance'); if(T.ae){ T.bulge=(T.bulge<0?-1:1)*Math.abs(h); return commitArc(); } return toast('Click the start and end of the arc first'); }
   const arr=str.match(/^(?:[x*]\s*(\d+)|(\d+)\s*x)$/i), div=str.match(/^\/\s*(\d+)$/);
   if(tool==='move'&&(arr||div)) return makeArray(+(arr?(arr[1]||arr[2]):div[1]),!!div);
@@ -6788,7 +6804,7 @@ function applyVCB(str){
       renderGuides(); persist(); return; }
     return toast('Click where to measure from first'); }
   if(tool==='rotate'){
-    const deg=parseFloat(str); if(!isFinite(deg)) return toast('Type an angle in degrees');
+    const sl=str.match(/^\s*(-?\d*\.?\d+)\s*:\s*(\d*\.?\d+)\s*$/), deg=sl?Math.atan2(+sl[1],+sl[2])*180/PI:parseFloat(str); if(!isFinite(deg)) return toast('Type an angle in degrees, or a slope like 1:12');
     if(T.phase){ const da=(T.da<0?-1:1)*deg*PI/180; T.da=da; applyRot(T.orig,T.pv,T.axis,da); commitRot(); }
     else if(lastOp?.k==='rot'){ snapshot(); applyRot(lastOp.orig,lastOp.pv,lastOp.axis,lastOp.sign*deg*PI/180); rebuild(); }
     return;
@@ -6844,7 +6860,7 @@ addEventListener('keydown',e=>{
   if(k==='Delete'||k==='Backspace'){e.preventDefault(); if(selNote) return delNote(selNote); if(selDim) return delDim(selDim); return delSel();}
   const al={ArrowUp:'y',ArrowRight:'x',ArrowLeft:'z',ArrowDown:''}[k];
   if(al!==undefined){ e.preventDefault(); setLock(axisLock===al?'':al); return; }
-  if(/^[0-9.,'"\/-]$/.test(k)||(k==='x'&&tool==='move'&&lastOp?.copy)){ e.preventDefault(); vcb.value=k; vEdit=true; vcb.focus(); return; }
+  if(/^[0-9.,'"\/\[<*-]$/.test(k)||(k==='x'&&tool==='move'&&lastOp?.copy)){ e.preventDefault(); vcb.value=k; vEdit=true; vcb.focus(); return; }
   if(k==='Z'&&e.shiftKey) return view();
   if(k==='z') return setTool('zoom');
   if(k==='G'&&e.shiftKey) return ungroup();

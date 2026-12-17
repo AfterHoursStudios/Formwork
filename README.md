@@ -50,6 +50,7 @@ Everything you draw is loose edges and faces until you group it:
 
 - Drawing tools: Line, Arc, Rectangle, Rotated Rectangle, Circle, Polygon (type 8s for 8 sides), Pie and Freehand.
 - Snapping: the cursor snaps to endpoints, midpoints and centers, onto edges, guide lines and the red/green/blue axes, and to the intersection wherever any two of those cross.
+- Measurements box: type [x,y,z] for an exact point or <x,y,z> for an offset (Line and Move; x red, y green, z blue), 5x / *5 / /5 arrays after a copy, 12s for arc segments, 2r for an arc radius, slopes like 1:12 for Rotate and Protractor, and any value with its own unit (20', 35mm).
 - While drawing lines, ends you hover are remembered: a dotted guide shows when the cursor lines up with one along an axis, and the line snaps perpendicular or parallel to the last edge, so square corners are easy.
 - Lines that close a flat loop make a face; a line across a face splits it; a loop inside a face makes a hole.
 - Left-drag a box to select: left to right picks what's fully inside, right to left picks anything it touches (groups as a whole). Middle-drag orbits, Shift+middle or right-drag pans, the wheel zooms; the left button only orbits with the Orbit tool.

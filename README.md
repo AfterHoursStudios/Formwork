@@ -84,3 +84,4 @@ Everything you draw is loose edges and faces until you group it:
 - **Soften Edges panel**: select faces or edges and drag the angle slider (with an optional *Soften coplanar*) to soften and smooth every edge where faces meet at less than that angle. **Views ▾ → Hidden geometry** shows soft and hidden edges as dashed lines and hidden objects greyed out.
 - **Section plane options**: cut horizontally, along red or along green; **Reverse** shows the other side; **Align view** looks straight at the cut; **Slice to group** makes a group of edges where the cut passes through the model.
 - **Text leaders fill themselves in**: pointing at an endpoint gives its coordinates, an edge its length, a face its area, and a group or component its name. Edit the text in the panel as before.
+- **Move: tap Ctrl to copy** (Option on a Mac), before or during a move, like SketchUp. Copy stays on until you tap Ctrl again; the copy button shows its state.

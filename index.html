@@ -6266,7 +6266,7 @@ function startMove(){
   snapshot(); const src=[...sel]; let ids=src; const copying=down.ctrl||copyMode;
   if(copying){ const cl=cloneObjs(src); objs.push(...cl); ids=cl.map(c=>c.id); sel=new Set(ids); }
   const sv=snapVert();
-  T={phase:1,dragStart:true,began:true,copy:copying,ids,orig:ids.map(i=>{const q=objById(i);return{id:i,x:q.x,y:q.y,z:q.z};}),anchor:sv?sv.p.clone():h.point.clone(),dir:V3()};
+  T={phase:1,dragStart:true,began:true,copy:copying,src,ids,orig:ids.map(i=>{const q=objById(i);return{id:i,x:q.x,y:q.y,z:q.z};}),anchor:sv?sv.p.clone():h.point.clone(),dir:V3()};
   setHover(null); rebuild(false,false);
 }
 function updMove(){
@@ -6279,6 +6279,24 @@ function updMove(){
   pLine([T.anchor,T.anchor.clone().add(d)],inf?AXC[inf]:0x15181c,true);
   setV(fmt(d.length())); showTip(sv?sv.k:inf?`On ${AXN[inf]} axis`:null);
 }
+/* Tap Ctrl (Option on a Mac) to switch copying on or off, before or during a move */
+function toggleMoveCopy(){
+  copyMode=!copyMode; $('#cpy')?.setAttribute('aria-pressed',copyMode);
+  if(tool==='move'&&T.phase===1&&T.orig){
+    const d=T.dir.clone();
+    if(T.orig.geo){ if(copyMode){ applyMove(T.orig,V3()); rebuild(false,false); } else clearPreview(); T.copy=T.orig.copy=copyMode; }
+    else if(copyMode&&!T.copy){ applyMove(T.orig,V3()); const cl=cloneObjs(T.src); objs.push(...cl); T.ids=cl.map(c=>c.id); sel=new Set(T.ids); T.orig=T.ids.map(i=>{const q=objById(i);return{id:i,x:q.x,y:q.y,z:q.z};}); T.copy=true; }
+    else if(!copyMode&&T.copy&&T.src){ const gone=new Set(T.ids); objs=objs.filter(o=>!gone.has(o.id)); prune(); T.ids=[...T.src]; sel=new Set(T.ids); T.orig=T.ids.map(i=>{const q=objById(i);return{id:i,x:q.x,y:q.y,z:q.z};}); T.copy=false; }
+    T.dir=d; if(T.orig.geo&&T.copy) geoCopyPreview(T.orig,d); else { applyMove(T.orig,d); rebuild(false,false); }
+  }
+  hint(copyMode?'Copy is ON: Move leaves the original and places a copy. Tap Ctrl again to switch it off.':'Copy is off: Move moves the original.');
+  toast(copyMode?'Copy on (+)':'Copy off');
+}
+let ctrlTap=false;
+const isMac=/Mac|iPhone|iPad/.test(navigator.platform||navigator.userAgent);
+addEventListener('keydown',e=>{ const k=e.key==='Control'||(isMac&&e.key==='Alt'); if(k&&!e.repeat) ctrlTap=true; else if(!k) ctrlTap=false; },true);
+addEventListener('pointerdown',()=>{ ctrlTap=false; },true);
+addEventListener('keyup',e=>{ const k=e.key==='Control'||(isMac&&e.key==='Alt'); if(k&&ctrlTap&&tool==='move'&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName||'')){ ctrlTap=false; toggleMoveCopy(); } },true);
 function finishMove(){ updMove(); commitMove(); }
 function commitMove(){
   if(T.dir.lengthSq()<1e-12&&!T.copy) return cancelTool();

@@ -5276,7 +5276,9 @@ const pickAny=()=>visibleHit(ray.intersectObjects([...meshes,...lines],false));
 function planeHit(o,n){ const t=V3(); return ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(n,o),t)?t:null; }
 const hHit=y=>planeHit(V3(0,y,0),YL);
 function toScreen(v,r=vp.getBoundingClientRect()){const p=v.clone().project(camera);return{x:(p.x+1)/2*r.width,y:(1-p.y)/2*r.height,z:p.z};}
-function snapVert(ex){
+function snapVert(ex){ const b=snapVert0(ex); if(b&&b.id>0){ const o=objById(b.id); if(o&&o.gid&&o.gid!==openGroup) return {...b,k:b.k+' in group',base:b.k,grp:true}; } return b; }
+function snapVert0(ex){
+  if(inferMode===1&&tool==='line') return null;
   const r=vp.getBoundingClientRect(); let best=null,bd=14;
   for(const v of verts){ if(ex&&ex.has(v.id)||snapSkip&&snapSkip(v))continue; const s=toScreen(v.p,r); if(s.z>1)continue; const d=Math.hypot(s.x-mx,s.y-my)+(v.k==='Endpoint'?-2:0); if(d<bd){bd=d;best=v;} }
   if(opts.showGuides) for(const g of guides) if(g.t==='pt'){ const p=V3(...g.p), s=toScreen(p,r); if(s.z>1) continue; const d=Math.hypot(s.x-mx,s.y-my)-1; if(d<bd){bd=d;best={p,k:'Guide point',id:-1};} }
@@ -5330,8 +5332,8 @@ function rayLineParam(a,u){ const o=ray.ray.origin,d=ray.ray.direction,w=a.clone
 
 /* ---------- overlays ---------- */
 const snapEl=$('#snap'),tipEl=$('#tip'),dimEl=$('#dim');
-const SNAPC={'Guide point':'#d97706','On guide':'#d97706',Endpoint:'#2e9a3e',Midpoint:'#16a3b3',Center:'#8e44ad',Quadrant:'#8e44ad'};
-function showSnap(sv){ if(!sv){snapEl.style.display='none';return;} const s=toScreen(sv.p); Object.assign(snapEl.style,{display:'block',left:s.x+'px',top:s.y+'px',background:SNAPC[sv.k]}); }
+const SNAPC={'Guide point':'#d97706','On guide':'#d97706',Endpoint:'#2e9a3e',Midpoint:'#16a3b3',Center:'#8e44ad',Quadrant:'#8e44ad',Intersection:'#15181c','On edge':'#d23b2e','On red axis':'#d23b2e','On green axis':'#2e9a3e','On blue axis':'#2e5fd2'};
+function showSnap(sv){ if(!sv){snapEl.style.display='none';return;} if(sv.k&&/Edge|edge/.test(sv.k)&&sv.dir) lastEdgeDir=sv.dir.clone(); const s=toScreen(sv.p); Object.assign(snapEl.style,{display:'block',left:s.x+'px',top:s.y+'px',background:sv.grp?'#c026d3':SNAPC[sv.k]||'#15181c'}); }
 function showTip(t){ if(!t){tipEl.style.display='none';return;} tipEl.textContent=t; Object.assign(tipEl.style,{display:'block',left:mx+'px',top:my+'px'}); }
 let dimAt=null;
 function showDim(p,t){ dimAt=p?p.clone():null; dimEl.textContent=t||''; dimEl.style.display=p?'block':'none'; placeDim(); }
@@ -5442,7 +5444,7 @@ const HINTS={
  orbit:'Drag to orbit · Right-drag or two fingers to pan · Scroll or pinch to zoom'
 };
 const VL={protractor:'Angle',polygon:'Radius',rrect:'Length / width',pie:'Radius / angle',freehand:'',line:'Length',arc:'Bulge',rect:'Dimensions',circle:'Radius (or d…)',push:'Distance',offset:'Distance',move:'Distance',rotate:'Angle',scale:'Scale',tape:'Length',dim:'Offset'};
-let tool='select', T={phase:0}, axisLock='', copyMode=false;
+let tool='select', T={phase:0}, axisLock='', copyMode=false, lockDir=null, lockWhy='', lastInf=null, lastEdgeDir=null, inferMode=0;
 const opts={arcSeg:0,t3:{txt:'Formwork',font:'helvetiker_regular',size:0.5,depth:0.1,fill:true},polyN:6,ths:'mc',thz:14,thset:true,tapeLeave:'auto',showGuides:true,paint:'#c9b79c',fside:'out',falign:'above',chk:'ch',chs:0.05,che:'all',chm:'obj',thp:0.1,thd:0.06,thh:'R'};
 
 function setTool(t){
@@ -5465,7 +5467,7 @@ function cancelTool(){
   if(scaleG.children.length){ scaleG.children.forEach(c=>{c.geometry.dispose();c.material.dispose();}); scaleG.clear(); }
   if(T.began){ const s=undoStack.pop(); if(s) setState(s); rebuild(); }
   if(T.prof){ sel.delete(T.prof); rebuild(false); }
-  T={phase:0}; snapSkip=null; clearPreview(); showSnap(null); showTip(null); if(tool!=='tape') showDim(null);
+  T={phase:0}; snapSkip=null; lockDir=null; lockWhy=''; clearPreview(); showSnap(null); showTip(null); if(tool!=='tape') showDim(null);
 }
 function setLock(l){ axisLock=l; document.querySelectorAll('#locks [data-l]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.l===l)); if(T.phase) onMove(); }
 
@@ -5507,6 +5509,7 @@ el.addEventListener('pointerup',e=>{ if(e.button!==2||!rdown) return; const d=rd
 function closeCtx(){ if(ctxEl){ ctxEl.remove(); ctxEl=null; } }
 document.addEventListener('pointerdown',e=>{ if(ctxEl&&!ctxEl.contains(e.target)) closeCtx(); },true);
 document.addEventListener('keydown',e=>{ if(e.key==='Escape') closeCtx(); },true);
+addEventListener('keyup',e=>{ if(e.key==='Shift'&&lockDir&&!lockWhy){ lockDir=null; showTip(null); if(T.phase) onMove(); } });
 function openCtx(x,y){
   if(T.phase) cancelTool();
   // right-clicking something that isn't selected selects it first
@@ -5689,10 +5692,17 @@ function updShape(){
   const r=pointOnPlane(T.D); showSnap(r&&r.snap); if(!r) return; T.p1=r.p;
   const {p0,p1,D}=T; clearPreview();
   if(tool==='rect'){
-    const [a0,b0]=toPl(D,p0),[a1,b1]=toPl(D,p1), pts=rectCorners(D,a0,b0,a1,b1).map(p=>lift(D,p));
+    let [a0,b0]=toPl(D,p0),[a1,b1]=toPl(D,p1), shape=null;
+    // square and golden-section inference (a dashed diagonal shows it)
+    if(!r.snap){ const w0=Math.abs(a1-a0), d0=Math.abs(b1-b0), m=Math.max(w0,d0), sa=Math.sign(a1-a0)||1, sb=Math.sign(b1-b0)||1, G=(1+Math.sqrt(5))/2, rc=vp.getBoundingClientRect();
+      const px=(da,db)=>{ const q=toScreen(fromPl(D,a0+da,b0+db),rc), c=toScreen(p1,rc); return Math.hypot(q.x-c.x,q.y-c.y); };
+      const opts2=[['Square',w0,w0],['Square',d0,d0],['Golden section',w0,w0/G],['Golden section',d0*G,d0],['Golden section',w0,w0*G],['Golden section',d0/G,d0]];
+      let bd=8; for(const [nm,da,db] of opts2){ const dd=px(sa*da,sb*db); if(m>MIN&&dd<bd){ bd=dd; shape=nm; a1=a0+sa*da; b1=b0+sb*db; } }
+      if(shape){ T.p1=fromPl(D,a1,b1); pLine([lift(D,p0),lift(D,T.p1)],shape==='Square'?0xc026d3:0xd4a017,true); } }
+    const pts=rectCorners(D,a0,b0,a1,b1).map(p=>lift(D,p));
     pLine([...pts,pts[0]],0x1f6bff); pFace(pts,D);
     const w=Math.abs(a1-a0),d=Math.abs(b1-b0); setV(fmt(w)+', '+fmt(d));
-    showTip(r.snap?r.snap.k:(w>MIN&&Math.abs(w-d)<1e-6?'Square':null));
+    showTip(r.snap?r.snap.k:shape);
   } else if(tool==='polygon'){
     const n=T.seg||opts.polyN, rad=p1.distanceTo(p0), [ua,wa]=toPl(D,p1),[u0,w0]=toPl(D,p0), a0=Math.atan2(wa-w0,ua-u0), cp=[];
     for(let i=0;i<=n;i++){ const a=a0+i/n*2*PI; cp.push(lift(D,p0.clone().addScaledVector(D.u,rad*Math.cos(a)).addScaledVector(D.w,rad*Math.sin(a)))); }
@@ -5839,6 +5849,7 @@ function lineGuides(D,p,last){
     if(ref&&ref.lengthSq()>1e-18){ ref.addScaledVector(D.n,-ref.dot(D.n)).normalize(); const perp=D.n.clone().cross(ref).normalize();
       if(!axes.some(a=>par(a,perp))) cand.push({o:last,d:perp,k:'perp'}); if(!axes.some(a=>par(a,ref))&&T.pts.length>=2) cand.push({o:last,d:ref,k:'par'}); } }
   for(const q0 of track){ const q=q0.clone().addScaledVector(D.n,-q0.clone().sub(D.o).dot(D.n)); if(last&&q.distanceTo(last)<1e-9) continue; for(const a of axes) cand.push({o:q,d:a,k:'track',q:q0}); }
+  if(inferMode===1) return null; if(inferMode===2) for(let i=cand.length-1;i>=0;i--) if(cand[i].k!=='perp'&&cand[i].k!=='par') cand.splice(i,1);
   for(const c of cand){ c.pr=c.o.clone().addScaledVector(c.d,p.clone().sub(c.o).dot(c.d)); const s2=toScreen(c.pr,r); c.px=Math.hypot(s2.x-sp.x,s2.y-sp.y); }
   const near=cand.filter(c=>c.px<10).sort((a,b)=>a.px-b.px); if(!near.length) return null;
   const c1=near[0], c2=near.find(c=>c!==c1&&!par(c.d,c1.d)&&c.o.distanceTo(c1.o)>1e-9);
@@ -5852,18 +5863,20 @@ function lineGuides(D,p,last){
 function linePoint(D){
   const r=pointOnPlane(D); if(!r) return null; const p=r.p; let inf=null, guides=null;
   if(r.snap&&/Endpoint|Midpoint|Center|Guide/.test(r.snap.k)) addTrack(r.snap.p);
+  if(r.snap?.dir) lastEdgeDir=r.snap.dir.clone();
   const last=T.pts?T.pts.at(-1):null;
   if(T.pts){
     const first=T.pts[0];
     if(T.pts.length>=3||(tool==='arc'&&T.pts.length>=2)){ const s=toScreen(first); if(Math.hypot(s.x-mx,s.y-my)<18) return {p:first.clone(),snap:{p:first,k:'Endpoint'},close:true}; }
-    const lk=axisLock&&Math.abs(AX[axisLock].dot(D.n))<0.01?AX[axisLock]:null;
-    if(lk){ p.copy(last).addScaledVector(lk,p.clone().sub(last).dot(lk)); inf=lk;
+    const lk=lockDir||(axisLock&&Math.abs(AX[axisLock].dot(D.n))<0.01?AX[axisLock]:null);
+    if(lk){ const tl=p.clone().sub(last).dot(lk); p.copy(last).addScaledVector(lk,tl); inf=lk;
       // locked to an axis, still stop level with a remembered point
-      for(const q of track){ const pr=last.clone().addScaledVector(lk,q.clone().sub(last).dot(lk)), a=toScreen(pr), b=toScreen(p); if(Math.hypot(a.x-b.x,a.y-b.y)<10){ p.copy(pr); guides=[{k:'track',q,o:q,d:lk}]; break; } }
+      for(const q of track){ if(q.distanceTo(last)<1e-9) continue; const pr=last.clone().addScaledVector(lk,q.clone().sub(last).dot(lk)); if(pr.distanceTo(last)<1e-9) continue; const a=toScreen(pr), b=toScreen(p); if(Math.hypot(a.x-b.x,a.y-b.y)<10){ p.copy(pr); guides=[{k:'track',q,o:q,d:lk}]; break; } }
       return {p,snap:null,inf,guides};
     }
   }
   if(!r.snap){ const g=lineGuides(D,p,last); if(g){ p.copy(g.p); inf=g.inf; guides=g.used; } }
+  if(last){ lastInf=inf?inf.clone():null; if(!inf&&p.distanceTo(last)>1e-9) T.freeDir=p.clone().sub(last).normalize(); }
   return {p,snap:r.snap,inf,guides};
 }
 function guideTip(r){
@@ -5889,16 +5902,16 @@ function updLine(){
   const last=T.pts.at(-1); T.dir=r.p.clone().sub(last); clearPreview();
   const pts=T.pts.map(p=>lift(D,p)), cur=lift(D,r.p);
   if(pts.length>1) pLine(pts);
-  pLine([pts.at(-1),cur],r.inf?lineCol(r.inf):0x1f6bff);
+  pLine([pts.at(-1),cur],lockWhy?0xc026d3:r.inf?lineCol(r.inf):0x1f6bff);
   if(pts.length>=2) pFace([...pts,cur],D);
   setV(fmt(T.dir.length()));
   const k=r.inf&&axisOf(r.inf);
   drawGuides(D,r);
-  showTip(r.close?'Close face':r.snap?r.snap.k:guideTip(r)||(k?`On ${AXN[k]} axis`:r.inf?'Along the face':null));
+  showTip(r.close?'Close face':lockDir?(lockWhy||'Locked')+(r.guides?' · From point':''):r.snap?r.snap.k:guideTip(r)||(k?`On ${AXN[k]} axis`:r.inf?'Along the face':null));
 }
 function planeLocal(pts,D){ const c=pts.reduce((a,p)=>a.add(p),V3()).divideScalar(pts.length); return {c,loc:pts.map(p=>{const v=p.clone().sub(c);return[r5(v.dot(D.u)),r5(v.dot(D.w))];})}; }
 function closePoly(){ const first=T.pts[0]; addLinePoint(first); if(T.pts){ T={phase:0}; clearPreview(); showSnap(null); showTip(null); } }
-function finishPath(){ T={phase:0}; clearPreview(); showSnap(null); showTip(null); hint(HINTS[tool]); }
+function finishPath(){ lockDir=null; lockWhy=''; T={phase:0}; clearPreview(); showSnap(null); showTip(null); hint(HINTS[tool]); }
 
 /* background worker for cutting and joining (falls back to this thread if it can't start) */
 let csgW=null, csgSeq=0; const csgWait=new Map();
@@ -6854,10 +6867,17 @@ addEventListener('keydown',e=>{
   if(mod&&k.toLowerCase()==='a'){e.preventDefault(); sel=new Set(objs.filter(o=>!hidden(o)).map(o=>o.id)); rebuild(false); return;}
   if(mod&&k.toLowerCase()==='g'){e.preventDefault(); e.shiftKey?ungroup():makeGroup(); return;}
   if(mod&&e.shiftKey&&k.toLowerCase()==='c'){e.preventDefault(); return makeComponent();}
+  if(k==='Alt'&&tool==='line'&&!e.repeat){ e.preventDefault(); inferMode=(inferMode+1)%3; toast(['Inferences on','Inferences off','Parallel and perpendicular only'][inferMode]); onMove(); return; }
+  if(k==='Shift'&&!e.repeat&&(tool==='line'||tool==='arc')&&T.pts&&lastInf){ lockDir=lastInf.clone(); lockWhy=''; showTip('Locked'); return; }
   if(mod||e.altKey) return;
   if(k==='Escape'){ if(!T.phase&&openGroup){ openGroup=null; sel.clear(); rebuild(false); hint(HINTS[tool]); return; } return cancelTool(); }
   if(k==='Enter'&&(tool==='line'||tool==='arc')&&T.pts) return finishPath();
   if(k==='Delete'||k==='Backspace'){e.preventDefault(); if(selNote) return delNote(selNote); if(selDim) return delDim(selDim); return delSel();}
+  if(k==='ArrowDown'&&tool==='line'&&T.pts){ e.preventDefault();
+    if(lockDir&&lockWhy){ lockDir=null; lockWhy=''; toast('Lock off'); onMove(); return; }
+    let ref=T.pts.length>=2?T.pts.at(-1).clone().sub(T.pts.at(-2)):lastEdgeDir?.clone(); if(!ref||ref.lengthSq()<1e-18) return toast('Hover an edge first, then press Down to lock parallel or perpendicular to it');
+    const D=T.D; ref.addScaledVector(D.n,-ref.dot(D.n)).normalize(); const perp=D.n.clone().cross(ref).normalize(), cur=T.freeDir||T.dir||ref;
+    const par=Math.abs(cur.dot(ref))>Math.abs(cur.dot(perp)); lockDir=par?ref:perp; lockWhy=par?'Parallel':'Perpendicular'; setLock(''); toast('Locked '+lockWhy.toLowerCase()+' (Down again to unlock)'); onMove(); return; }
   const al={ArrowUp:'y',ArrowRight:'x',ArrowLeft:'z',ArrowDown:''}[k];
   if(al!==undefined){ e.preventDefault(); setLock(axisLock===al?'':al); return; }
   if(/^[0-9.,'"\/\[<*-]$/.test(k)||(k==='x'&&tool==='move'&&lastOp?.copy)){ e.preventDefault(); vcb.value=k; vEdit=true; vcb.focus(); return; }

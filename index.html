@@ -4762,7 +4762,7 @@ class Brep{
         // side edges between two curve segments are smooth
         if(e?.cv&&ep?.cv&&e.cv===ep.cv&&!this.C[e.cv]?.poly) softSide.add(i+':'+li);
       } }
-    if(!free) this.F.delete(fid);
+    if(!free&&!opt.copy) this.F.delete(fid);
     else if(d>0){ F.loops=F.loops.map(l=>l.slice().reverse()); F.n=vsc(n,-1); }
     const cvMap=new Map();
     for(let li=0;li<loops.length;li++){ const l=loops[li];
@@ -5046,10 +5046,10 @@ function drawGeo(o){
   for(const [cv,cc] of Object.entries(b.C)) if(cc.c&&c.live.has(+cv)) verts.push({p:w(cc.c),k:'Center',id:o.id});
 }
 /* edges under the cursor, in screen space, hidden ones skipped */
-function geoEdgeHits(maxPx,ex){
+function geoEdgeHits(maxPx,ex,all){
   const fh=pickFace(), r=vp.getBoundingClientRect(), org=ray.ray.origin, out=[];
   for(const o of objs){ if(!isGeo(o)||hidden(o)||(ex&&ex.has(o.id))) continue; const M=M4(o), b=o.b;
-    for(const [id,e] of b.E){ if(e.hid||e.soft||(snapSkip&&snapSkip({id:o.id,e:[e.a,e.b]}))) continue;
+    for(const [id,e] of b.E){ if((!all&&(e.hid||e.soft))||(snapSkip&&snapSkip({id:o.id,e:[e.a,e.b]}))) continue;
       const A=V3(...b.P(e.a)).applyMatrix4(M), B=V3(...b.P(e.b)).applyMatrix4(M), sa=toScreen(A,r), sb=toScreen(B,r); if(sa.z>1||sb.z>1) continue;
       const dx=sb.x-sa.x, dy=sb.y-sa.y, L=dx*dx+dy*dy; let t=L?((mx-sa.x)*dx+(my-sa.y)*dy)/L:0; t=Math.max(0,Math.min(1,t));
       const d=Math.hypot(sa.x+t*dx-mx,sa.y+t*dy-my); if(d>=maxPx) continue;
@@ -5446,6 +5446,7 @@ const HINTS={
 };
 const VL={protractor:'Angle',polygon:'Radius',rrect:'Length / width',pie:'Radius / angle',freehand:'',line:'Length',arc:'Bulge',rect:'Dimensions',circle:'Radius (or d…)',push:'Distance',offset:'Distance',move:'Distance',rotate:'Angle',scale:'Scale',tape:'Length',dim:'Offset'};
 let suKeys=(()=>{ try{ return localStorage.getItem('formwork.sukeys')!=='0'; }catch{ return true; } })();
+let lastPushDist=0, lastOffD=0;
 let tool='select', T={phase:0}, axisLock='', copyMode=false, lockDir=null, lockWhy='', lastInf=null, lastEdgeDir=null, inferMode=0;
 const opts={arcSeg:0,t3:{txt:'Formwork',font:'helvetiker_regular',size:0.5,depth:0.1,fill:true},polyN:6,ths:'mc',thz:14,thset:true,tapeLeave:'auto',showGuides:true,paint:'#c9b79c',fside:'out',falign:'above',chk:'ch',chs:0.05,che:'all',chm:'obj',thp:0.1,thd:0.06,thh:'R'};
 
@@ -5481,7 +5482,7 @@ el.addEventListener('pointerdown',e=>{
   multi=false; if(e.button!==0) return;
   if(document.activeElement&&document.activeElement!==document.body) document.activeElement.blur();
   setRay(e);
-  down={x:e.clientX,y:e.clientY,touch:e.pointerType!=='mouse',moved:false,shift:e.shiftKey,ctrl:e.ctrlKey||e.metaKey||e.altKey,mod:e.ctrlKey||e.metaKey};
+  down={x:e.clientX,y:e.clientY,touch:e.pointerType!=='mouse',moved:false,shift:e.shiftKey,ctrl:e.ctrlKey||e.metaKey||e.altKey,mod:e.ctrlKey||e.metaKey,alt:e.altKey};
   onDown();
 });
 el.addEventListener('pointermove',e=>{
@@ -5544,6 +5545,11 @@ el.addEventListener('pointerleave',()=>{ if(!T.phase){showSnap(null);setHover(nu
 el.addEventListener('dblclick',e=>{
   setRay(e);
   if(tool==='line'||tool==='arc') return finishPath();
+  if(tool==='push'&&lastPushDist){ if(T.phase) cancelTool(); const h=pickFace(); if(!h) return; const o=objById(h.object.userData.id); if(!isGeo(o)||!geoEditable(o)) return; const fid=h.object.userData.fid[h.faceIndex]; if(!o.b.F.has(fid)) return;
+    snapshot(); o.b.pushPull(fid,lastPushDist); o.b.rev++; rebuild(); return toast('Repeated push/pull: '+fmt(Math.abs(lastPushDist))); }
+  if(tool==='offset'&&lastOffD){ if(T.phase) cancelTool(); const h=pickFace(); if(!h) return; const o=objById(h.object.userData.id); if(!isGeo(o)||!geoEditable(o)) return; const F=o.b.F.get(h.object.userData.fid[h.faceIndex]); if(!F) return;
+    const D=makeDP(wld(o,o.b.P(F.loops[0][0])),V3(...F.n).applyQuaternion(Q(o)),null), L=F.loops[0].map(v=>toPl(D,wld(o,o.b.P(v)))), q=offsetPoly(L,lastOffD); if(Math.abs(area2(q))<1e-12) return toast('That offset is too large for this face');
+    geoEdit((b,LL)=>b.addLoop(q.map(p=>LL(fromPl(D,p[0],p[1])))),D); return toast('Repeated offset: '+fmt(Math.abs(lastOffD))); }
   if(tool==='select'){ const g=pickGeo(); if(g&&geoEditable(g.o)) return; const h=pickAny(), o=h&&objById(h.object.userData.id)||g?.o; if(o&&o.gid){ openGroup=o.gid; sel=new Set([o.id]); rebuild(false); hint(editHint(o.gid)); } }
 });
 controls.addEventListener('start',()=>{showSnap(null);showTip(null);});
@@ -5636,11 +5642,21 @@ function clickSelect(shift){
 function applyPaint(o,v){ if(v.startsWith('mat:')) o.mat=v.slice(4); else { o.color=v; delete o.mat; } }
 function paintClick(){
   const g=pickGeo();
-  if(g&&geoEditable(g.o)){ if(g.k!=='f') return; snapshot(); const fs=esel.o===g.o.id&&esel.f.has(g.id)?[...esel.f]:[g.id];
+  const m=down||{};
+  if(g&&g.k==='f'&&m.alt){ const F=g.o.b.F.get(g.id); opts.paint=F.m?'mat:'+F.m:F.c||(g.o.mat?'mat:'+g.o.mat:g.o.color); renderPanel(); return toast('Picked up that paint'); }
+  if(g&&geoEditable(g.o)){ if(g.k!=='f') return; snapshot(); const b=g.o.b, key=f=>{ const F=b.F.get(f); return F.m?'m:'+F.m:F.c||''; }, k0=key(g.id);
+    let fs=esel.o===g.o.id&&esel.f.has(g.id)?[...esel.f]:[g.id];
+    if(m.shift&&!m.mod) fs=[...b.F.keys()].filter(f=>key(f)===k0);
+    else if(m.mod){ const out=new Set([g.id]), st=[g.id], ef=new Map(); for(const [fid,F] of b.F) for(const l of F.loops) for(let i=0;i<l.length;i++){ const a=l[i],c=l[(i+1)%l.length],kk=a<c?a+','+c:c+','+a; (ef.get(kk)||ef.set(kk,[]).get(kk)).push(fid); }
+      while(st.length){ const f=st.pop(); for(const l of b.F.get(f).loops) for(let i=0;i<l.length;i++){ const a=l[i],c=l[(i+1)%l.length]; for(const n of ef.get(a<c?a+','+c:c+','+a)||[]) if(!out.has(n)&&key(n)===k0){ out.add(n); st.push(n); } } }
+      fs=[...out]; if(m.shift) fs=[...b.F.keys()].filter(f=>key(f)===k0); }
     for(const f of fs){ const F=g.o.b.F.get(f); if(!F) continue; if(opts.paint.startsWith('mat:')){ F.m=opts.paint.slice(4); delete F.c; } else { F.c=opts.paint; delete F.m; } }
     g.o.b.rev++; return rebuild(); }
   const h=pickAny(); if(!h) return; snapshot(); idsFor(objById(h.object.userData.id)).forEach(i=>{ const o=objById(i); if(o.type!=='img') applyPaint(o,opts.paint); }); rebuild(); }
-function removeHit(){ const g=pickGeo(); if(g&&geoEditable(g.o)){ if(g.k!=='e') return false; g.o.b.deleteEdges(curveOf(g.o.b,g.id)); clearEsel(); return true; }
+function removeHit(){ const m=down||{}, un=m.mod&&m.shift, g=un?(geoEdgeHits(7,null,true)[0]||null):pickGeo();
+  if(g&&geoEditable(g.o)){ if(g.k!=='e') return false; const es=curveOf(g.o.b,g.id);
+    if(un||m.mod||m.shift){ let ch=false; for(const e of es){ const E=g.o.b.E.get(e); if(!E) continue; if(un){ if(E.soft||E.hid){ delete E.soft; delete E.hid; ch=true; } } else if(m.mod){ if(!E.soft){ E.soft=true; ch=true; } } else if(!E.hid){ E.hid=true; ch=true; } } if(ch) g.o.b.rev++; return ch; }
+    g.o.b.deleteEdges(es); clearEsel(); return true; }
   const h=pickAny(); if(!h) return false; const ids=new Set(idsFor(objById(h.object.userData.id))); objs=objs.filter(o=>!ids.has(o.id)); prune(); return true; }
 function eraseHover(){ if(removeHit()){ T.n++; rebuild(false,false); } }
 function eraseClick(){ if(!pickAny()&&!pickGeo()){ const gu=guideUnder(); if(gu){ snapshot(); guides=guides.filter(g=>g!==gu); renderGuides(); persist(); toast('Guide deleted'); } return; } snapshot(); removeHit(); rebuild(); }
@@ -6099,7 +6115,7 @@ function finishPush(){ updPush(); commitPush(); }
 function geoPush(st,s){ const o=objById(st.id); o.b=st.orig.clone(); if(Math.abs(s)>1e-9) o.b.pushPull(st.fid,s,{copy:st.copy}); o.b.rev++; }
 function commitPush(){
   if(Math.abs(T.s)<1e-6) return cancelTool();
-  if(T.geo){ geoPush(T,T.s); lastOp={k:'push',geo:true,id:T.id,fid:T.fid,orig:T.orig,copy:T.copy,sign:T.s<0?-1:1}; T={phase:0}; snapSkip=null; clearPreview(); showSnap(null); showTip(null); return rebuild(); }
+  if(T.geo){ lastPushDist=T.s; geoPush(T,T.s); lastOp={k:'push',geo:true,id:T.id,fid:T.fid,orig:T.orig,copy:T.copy,sign:T.s<0?-1:1}; T={phase:0}; snapSkip=null; clearPreview(); showSnap(null); showTip(null); return rebuild(); }
   if(T.mesh){
     const st=T, o=objById(st.id); T={phase:0}; clearPreview(); showSnap(null); showTip(null);
     busy(async()=>{
@@ -6162,7 +6178,7 @@ function commitOffset(){
   if(Math.abs(T.d)<MIN){ T={phase:0}; clearPreview(); return; }
   if(T.mesh){
     const q=offsetPoly(T.L,T.d); if(Math.abs(area2(q))<1e-12){ toast('That offset is too large for this face'); return; }
-    if(T.geo){ const D=T.D; T={phase:0}; clearPreview(); geoEdit((b,L)=>b.addLoop(q.map(p=>L(fromPl(D,p[0],p[1])))),D); return hint('Offset drawn. Push it in (P) to cut a recess, or pull it out to add a frame or lip.'); }
+    if(T.geo){ const D=T.D; lastOffD=T.d; T={phase:0}; clearPreview(); geoEdit((b,L)=>b.addLoop(q.map(p=>L(fromPl(D,p[0],p[1])))),D); return hint('Offset drawn. Push it in (P) to cut a recess, or pull it out to add a frame or lip.'); }
     const {c,loc}=planeLocal(q.map(p=>fromPl(T.D,p[0],p[1])),T.D);
     addObj({type:'poly',x:c.x,y:c.y,z:c.z,h:0,pts:loc},T.D);
     T={phase:0}; clearPreview(); rebuild(); hint('Offset drawn. Push it in (P) to cut a recess, or pull it out to add a frame or lip.'); return;

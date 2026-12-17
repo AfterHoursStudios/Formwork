@@ -62,6 +62,7 @@ Everything you draw is loose edges and faces until you group it:
 - Push/Pull works on any loose face: a cap whose sides run straight just moves, otherwise new sides are made; pushing onto the far side cuts a hole through. Curved sides shade smoothly.
 - Move and Rotate work on the selected faces and edges, and connected geometry stretches along; Ctrl-copies weld onto what they touch.
 - SketchUp keys (on by default, switch off under Keyboard shortcuts): H pans, G makes a component (Ctrl+G groups), K shows back edges. Double-click the wheel to centre the view on a point.
+- Tool modifiers like SketchUp: double-click repeats the last Push/Pull or Offset on another face; Ctrl with Push/Pull keeps the original face; Eraser with Shift hides, Ctrl softens, Ctrl+Shift unsoftens; Paint with Alt picks up a paint, Ctrl fills connected faces of the same paint, Shift replaces that paint everywhere.
 - Camera tools: Orbit (O), Pan, Zoom (Z), Zoom window, Zoom extents (Shift+Z or Fit), Look around and Walk.
 - Unpainted faces show their back in blue-grey, like SketchUp. Reverse faces turns faces round; Flip along red/green/blue mirrors the selection (right-click menu).
 - Face styles (the Style button): Textures, Colors, Monochrome, Hidden line, Wireframe; plus an X-ray toggle to see through faces.

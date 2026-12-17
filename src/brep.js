@@ -388,7 +388,7 @@ class Brep{
         // side edges between two curve segments are smooth
         if(e?.cv&&ep?.cv&&e.cv===ep.cv&&!this.C[e.cv]?.poly) softSide.add(i+':'+li);
       } }
-    if(!free) this.F.delete(fid);
+    if(!free&&!opt.copy) this.F.delete(fid);
     else if(d>0){ F.loops=F.loops.map(l=>l.slice().reverse()); F.n=vsc(n,-1); }
     const cvMap=new Map();
     for(let li=0;li<loops.length;li++){ const l=loops[li];

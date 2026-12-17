@@ -4984,7 +4984,7 @@ function rebuild(save=true,panel=true){
 
 
 /* ---------- loose geometry (SketchUp-style edges and faces) ---------- */
-const BACK='#aab9cc';
+const BACK='#aab9cc', backEdgeMat=new THREE.LineBasicMaterial({color:0x5b6470,transparent:true,opacity:.45,depthFunc:THREE.GreaterDepth,depthWrite:false});
 let esel={o:null,f:new Set(),e:new Set()}, tmpGeo=[], geoLines=[], snapSkip=null;
 const eselN=()=>esel.f.size+esel.e.size;
 function clearEsel(){ esel={o:null,f:new Set(),e:new Set()}; }
@@ -5033,6 +5033,7 @@ function drawGeo(o){
   for(const p of c.parts){ const m=place(new THREE.Mesh(p.geo,makeMat({type:'geo',color:p.c||o.color,mat:p.m||(p.c?null:o.mat)},s))); m.castShadow=!m.material.transparent; m.receiveShadow=true; m.userData.fid=p.fid; meshes.push(m);
     if(!p.c&&!p.m&&!o.mat&&o.color===DEF&&!m.material.transparent){ m.material.side=THREE.FrontSide; const bk=place(new THREE.Mesh(p.geo,makeMat({type:'geo',color:BACK},s))); bk.material.side=THREE.BackSide; bk.receiveShadow=true; bk.userData.fid=p.fid; meshes.push(bk); } }
   const L=place(new THREE.LineSegments(c.eg,s?selLineMat:lineMat)); L.userData.eid=c.eid; geoLines.push(L);
+  if(opts.backEdges) place(new THREE.LineSegments(c.eg,backEdgeMat)).renderOrder=1;
   if(esel.o===o.id&&eselN()){
     const tp=[]; for(const f of esel.f) if(b.F.has(f)){ const t=b.triangulate(f); for(let i=0;i<t.length;i++) tp.push(t[i]); }
     if(tp.length){ const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.Float32BufferAttribute(tp,3)); tmpGeo.push(g); place(new THREE.Mesh(g,selFaceMat)).renderOrder=2; }
@@ -5444,6 +5445,7 @@ const HINTS={
  orbit:'Drag to orbit · Right-drag or two fingers to pan · Scroll or pinch to zoom'
 };
 const VL={protractor:'Angle',polygon:'Radius',rrect:'Length / width',pie:'Radius / angle',freehand:'',line:'Length',arc:'Bulge',rect:'Dimensions',circle:'Radius (or d…)',push:'Distance',offset:'Distance',move:'Distance',rotate:'Angle',scale:'Scale',tape:'Length',dim:'Offset'};
+let suKeys=(()=>{ try{ return localStorage.getItem('formwork.sukeys')!=='0'; }catch{ return true; } })();
 let tool='select', T={phase:0}, axisLock='', copyMode=false, lockDir=null, lockWhy='', lastInf=null, lastEdgeDir=null, inferMode=0;
 const opts={arcSeg:0,t3:{txt:'Formwork',font:'helvetiker_regular',size:0.5,depth:0.1,fill:true},polyN:6,ths:'mc',thz:14,thset:true,tapeLeave:'auto',showGuides:true,paint:'#c9b79c',fside:'out',falign:'above',chk:'ch',chs:0.05,che:'all',chm:'obj',thp:0.1,thd:0.06,thh:'R'};
 
@@ -5505,6 +5507,8 @@ el.addEventListener('contextmenu',e=>e.preventDefault());
 /* right-click menu, like SketchUp's (a right-drag still pans) */
 let rdown=null, ctxEl=null;
 el.addEventListener('pointerdown',e=>{ closeCtx(); if(e.button===2&&e.pointerType==='mouse') rdown={x:e.clientX,y:e.clientY}; });
+/* double-click the middle button (wheel) to centre the view on that point, like SketchUp */
+let midT=0; el.addEventListener('pointerdown',e=>{ if(e.button!==1) return; const now=performance.now(); if(now-midT<350){ setRay(e); const h=pickFace(); if(h){ const d=h.point.clone().sub(controls.target); controls.target.add(d); camera.position.add(d); controls.update(); fitClip(); } midT=0; } else midT=now; });
 el.addEventListener('pointerup',e=>{ if(e.button!==2||!rdown) return; const d=rdown; rdown=null; if(Math.hypot(e.clientX-d.x,e.clientY-d.y)>5) return; setRay(e); openCtx(e.clientX,e.clientY); });
 function closeCtx(){ if(ctxEl){ ctxEl.remove(); ctxEl=null; } }
 document.addEventListener('pointerdown',e=>{ if(ctxEl&&!ctxEl.contains(e.target)) closeCtx(); },true);
@@ -6889,10 +6893,13 @@ addEventListener('keydown',e=>{
   if(k==='z') return setTool('zoom');
   if(k==='G'&&e.shiftKey) return ungroup();
   if(k==='H'&&e.shiftKey) return showAll();
-  if(k==='h'){ if(esel.e.size) return geoEdgeFlag('hid'); return sel.size?setHidden([...sel],true):toast('Select something to hide'); }
-  if(k==='g') return makeGroup();
+  if(suKeys&&k==='h') return setTool('pan');
+  if(suKeys&&k==='g') return (eselN()||sel.size)?makeComponent():toast('Select something to make a component');
+  if(suKeys&&k==='k'){ opts.backEdges=!opts.backEdges; rebuild(false); return toast('Back edges '+(opts.backEdges?'on':'off')); }
+  if(!suKeys&&k==='h'){ if(esel.e.size) return geoEdgeFlag('hid'); return sel.size?setHidden([...sel],true):toast('Select something to hide'); }
+  if(!suKeys&&k==='g') return makeGroup();
   if(k==='x') return toggleSection();
-  const tt={' ':'select',l:'line',a:'arc',r:'rect',c:'circle',p:'push',f:'offset',w:'follow',m:'move',q:'rotate',s:'scale',k:'chamfer',j:'thread',b:'paint',t:'tape',d:'dim',n:'text',e:'erase',o:'orbit'}[k.toLowerCase()];
+  const tt=(suKeys&&k.toLowerCase()==='k')?null:{' ':'select',l:'line',a:'arc',r:'rect',c:'circle',p:'push',f:'offset',w:'follow',m:'move',q:'rotate',s:'scale',k:'chamfer',j:'thread',b:'paint',t:'tape',d:'dim',n:'text',e:'erase',o:'orbit'}[k.toLowerCase()];
   if(tt){e.preventDefault(); setTool(tt);}
 });
 
@@ -6996,7 +7003,7 @@ function renderPanel(){
   } else if(eselN()){
     h+=geoPanel();
   } else if(!h){
-    h+=`<h2>Entity info</h2><p class="muted">Nothing selected.</p><details><summary class="muted" style="cursor:pointer">Keyboard shortcuts</summary><div class="keys">${KEYS.map(([a,b])=>`<kbd>${a}</kbd><span>${b}</span>`).join('')}</div></details>`;
+    h+=`<h2>Entity info</h2><p class="muted">Nothing selected.</p><details><summary class="muted" style="cursor:pointer">Keyboard shortcuts</summary><label class="muted" style="display:flex;gap:6px;align-items:center;margin:6px 0"><input type="checkbox" id="suKeys" ${suKeys?'checked':''}> SketchUp keys (H pan, G make component, K back edges)</label><div class="keys">${(suKeys?KEYS.map(([a,b])=>a.startsWith('G /')?['G / Ctrl+G / Shift+G','Component / group / explode']:a.startsWith('H /')?['H / Shift+H','Pan / show all']:a==='K'?['K','Back edges']:[a,b]).concat([['Ctrl+A / Ctrl+T','Select all / none'],['↓','Parallel / perpendicular lock'],['Shift (drawing)','Lock direction'],['Alt (Line)','Inferences on / off / par-perp']]):KEYS).map(([a,b])=>`<kbd>${a}</kbd><span>${b}</span>`).join('')}</div></details>`;
   }
   if(list.length) h=h.replace('<!--TAG-->','<!--MEAS--><!--TAG-->').replace('<!--MEAS-->',measureLine(list));
   if(list.length) h=h.replace('<!--TAG-->',`<div class="row"><label for="otag">Tag</label><select id="otag" style="height:36px;border:1px solid var(--line);border-radius:7px;background:var(--bg);font-size:16px;padding:0 6px"><option value="0">Untagged</option>${tags.map(t=>`<option value="${t.id}" ${list.every(o=>o.tag===t.id)?'selected':''}>${esc(t.name)}</option>`).join('')}<option value="new">New tag…</option></select></div>`);
@@ -7075,6 +7082,7 @@ function act(a){
     case 'r90': return rotSel('y',90); case 'tx90': return rotSel('x',90); case 'tz90': return rotSel('z',90);
   }
 }
+document.addEventListener('change',e=>{ if(e.target.id==='suKeys'){ suKeys=e.target.checked; try{ localStorage.setItem('formwork.sukeys',suKeys?'1':'0'); }catch{} renderPanel(); toast(suKeys?'SketchUp keys on: H pans, G makes a component, K shows back edges':'Formwork keys: H hides, G groups, K chamfers'); } });
 $('#tools').addEventListener('wheel',e=>{ const n=e.currentTarget; if(Math.abs(e.deltaY)>Math.abs(e.deltaX)&&n.scrollWidth>n.clientWidth){ n.scrollLeft+=e.deltaY; e.preventDefault(); } },{passive:false});
 $('#tools').addEventListener('click',e=>{ const b=e.target.closest('button'); if(!b) return; b.dataset.t?setTool(b.dataset.t):act(b.dataset.a); });
 $('#locks').addEventListener('click',e=>{ const b=e.target.closest('button'); if(!b) return; if(b.id==='cpy'){ copyMode=!copyMode; b.setAttribute('aria-pressed',copyMode); } else if(b.id==='fin') finishPath(); else { setLock(b.dataset.l); if(tool==='rotate') renderPanel(); } });

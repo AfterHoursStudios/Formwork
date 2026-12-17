@@ -5051,6 +5051,9 @@ function drawGeo(o){
   let n=0; for(const [vid,p] of b.V){ if(++n>5000) break; verts.push({p:w(p),k:'Endpoint',id:o.id,vid}); }
   n=0; for(const e of b.E.values()){ if(e.cv||e.soft) continue; if(++n>5000) break; const A=b.P(e.a),B=b.P(e.b); verts.push({p:w([(A[0]+B[0])/2,(A[1]+B[1])/2,(A[2]+B[2])/2]),k:'Midpoint',id:o.id,e:[e.a,e.b]}); }
   for(const [cv,cc] of Object.entries(b.C)) if(cc.c&&c.live.has(+cv)) verts.push({p:w(cc.c),k:'Center',id:o.id});
+  // the centre of each face, so Move and drawing tools can pick it up
+  if(b.F.size<=1500){ if(!c.fc||c.fcRev!==b.rev){ c.fc=[]; c.fcRev=b.rev; for(const fid of b.F.keys()){ const t=b.triangulate(fid); let a=0,x=0,y=0,z=0; for(let i=0;i<t.length;i+=9){ const A=V3(t[i],t[i+1],t[i+2]), ar=V3(t[i+3],t[i+4],t[i+5]).sub(A).cross(V3(t[i+6],t[i+7],t[i+8]).sub(A)).length()/2; a+=ar; x+=ar*(t[i]+t[i+3]+t[i+6])/3; y+=ar*(t[i+1]+t[i+4]+t[i+7])/3; z+=ar*(t[i+2]+t[i+5]+t[i+8])/3; } if(a>1e-12) c.fc.push([x/a,y/a,z/a]); } }
+    for(const p of c.fc) verts.push({p:w(p),k:'Face center',id:o.id}); }
 }
 /* edges under the cursor, in screen space, hidden ones skipped */
 function geoEdgeHits(maxPx,ex,all){
@@ -5326,7 +5329,8 @@ function snapVert(ex){ const b=snapVert0(ex); if(b&&b.id>0){ const o=objById(b.i
 function snapVert0(ex){
   if(inferMode===1&&tool==='line') return null;
   const r=vp.getBoundingClientRect(); let best=null,bd=14;
-  for(const v of verts){ if(ex&&ex.has(v.id)||snapSkip&&snapSkip(v))continue; const s=toScreen(v.p,r); if(s.z>1)continue; const d=Math.hypot(s.x-mx,s.y-my)+(v.k==='Endpoint'?-2:0); if(d<bd){bd=d;best=v;} }
+  const fcOK=/^(move|rotate|scale|tape|text|dim|protractor)$/.test(tool);
+  for(const v of verts){ if(ex&&ex.has(v.id)||snapSkip&&snapSkip(v)||(!fcOK&&v.k==='Face center'))continue; const s=toScreen(v.p,r); if(s.z>1)continue; const d=Math.hypot(s.x-mx,s.y-my)+(v.k==='Endpoint'?-2:v.k==='Face center'?4:0); if(d<bd){bd=d;best=v;} }
   if(opts.showGuides) for(const g of guides) if(g.t==='pt'){ const p=V3(...g.p), s=toScreen(p,r); if(s.z>1) continue; const d=Math.hypot(s.x-mx,s.y-my)-1; if(d<bd){bd=d;best={p,k:'Guide point',id:-1};} }
   // lines near the cursor: edges, guide lines and the red/green/blue axes; where two of them cross is an intersection
   if(!best||best.k!=='Endpoint'&&best.k!=='Guide point'){ const L=lineFeatures(ex), x=crossSnap(L,r);
@@ -5378,7 +5382,7 @@ function rayLineParam(a,u){ const o=ray.ray.origin,d=ray.ray.direction,w=a.clone
 
 /* ---------- overlays ---------- */
 const snapEl=$('#snap'),tipEl=$('#tip'),dimEl=$('#dim');
-const SNAPC={'Guide point':'#d97706','On guide':'#d97706',Endpoint:'#2e9a3e',Midpoint:'#16a3b3',Center:'#8e44ad',Quadrant:'#8e44ad',Intersection:'#15181c','On edge':'#d23b2e','On red axis':'#d23b2e','On green axis':'#2e9a3e','On blue axis':'#2e5fd2'};
+const SNAPC={'Face center':'#8e44ad','Guide point':'#d97706','On guide':'#d97706',Endpoint:'#2e9a3e',Midpoint:'#16a3b3',Center:'#8e44ad',Quadrant:'#8e44ad',Intersection:'#15181c','On edge':'#d23b2e','On red axis':'#d23b2e','On green axis':'#2e9a3e','On blue axis':'#2e5fd2'};
 function showSnap(sv){ if(!sv){snapEl.style.display='none';return;} if(sv.k&&/Edge|edge/.test(sv.k)&&sv.dir) lastEdgeDir=sv.dir.clone(); const s=toScreen(sv.p); Object.assign(snapEl.style,{display:'block',left:s.x+'px',top:s.y+'px',background:sv.grp?'#c026d3':SNAPC[sv.k]||'#15181c'}); }
 function showTip(t){ if(!t){tipEl.style.display='none';return;} tipEl.textContent=t; Object.assign(tipEl.style,{display:'block',left:mx+'px',top:my+'px'}); }
 let dimAt=null;
@@ -5658,7 +5662,7 @@ function onMove(){
     case 'arc': updArc(); break;
     case 'push': T.phase?updPush():hoverFace(); break;
     case 'offset': T.phase?updOffset():hoverFace(); break;
-    case 'move': T.phase?updMove():hoverObj(); break;
+    case 'move': if(T.phase) updMove(); else { hoverObj(); const sv=snapVert(); showSnap(sv); showTip(sv?sv.k:null); } break;
     case 'rotate': T.phase?updRot():hoverObj(); break;
     case 'scale': scaleMove(); break;
     case 'tape': updTape(); break;

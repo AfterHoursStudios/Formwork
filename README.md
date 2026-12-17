@@ -85,3 +85,4 @@ Everything you draw is loose edges and faces until you group it:
 - **Section plane options**: cut horizontally, along red or along green; **Reverse** shows the other side; **Align view** looks straight at the cut; **Slice to group** makes a group of edges where the cut passes through the model.
 - **Text leaders fill themselves in**: pointing at an endpoint gives its coordinates, an edge its length, a face its area, and a group or component its name. Edit the text in the panel as before.
 - **Move: tap Ctrl to copy** (Option on a Mac), before or during a move, like SketchUp. Copy stays on until you tap Ctrl again; the copy button shows its state.
+- **Move snapping**: before you click, Move shows what it will grab (endpoint, midpoint, circle centre, face centre or a point on an edge, magenta inside groups), and while moving it snaps to the same points on everything else. Face centres also work in Rotate, Scale, Tape, Text, Dimension and Protractor.
